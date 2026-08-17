@@ -190,7 +190,8 @@ class BaseTranslate:
         if self.target_lang == "Simplified_Chinese":
             self.opencc = OpenCC("t2s.json")
         elif self.target_lang == "Traditional_Chinese":
-            self.opencc = OpenCC("s2tw.json")
+            # s2twp 帶台灣用語詞組轉換（軟件→軟體）；s2tw 只轉字形
+            self.opencc = OpenCC("s2twp.json")
 
         pass
 
