@@ -29,6 +29,7 @@ import {
   getCacheBrowserFontSizePreference,
   updateProjectConfig } from '../lib/api';
 import { normalizeError } from '../lib/errors';
+import { t } from '../lib/i18n';
 
 /** 兼容读取缓存字段：优先新key，回退旧key */
 function src(e: CacheEntry): string { return e.post_src || e.post_jp || ''; }
@@ -116,7 +117,7 @@ function CacheEntryCard({
           type="button"
           className="cache-card__expand"
           onClick={() => setExpanded(!expanded)}
-          title={expanded ? '收起' : '展开详情'}
+          title={expanded ? t('收起') : t('展开详情')}
         >
           {expanded ? '▾' : '▸'}
         </button>
@@ -124,7 +125,7 @@ function CacheEntryCard({
           type="button"
           className="cache-card__delete"
           onClick={() => onDelete(entry.index)}
-          title="删除此条"
+          title={t('删除此条')}
         >
           ✕
         </button>
@@ -135,7 +136,7 @@ function CacheEntryCard({
         {!expanded && (
           <>
             <div className="cache-card__field">
-              <span className="cache-card__field-label">原文</span>
+              <span className="cache-card__field-label">{t('原文')}</span>
               <div className="cache-card__input-wrap">
                 <span className="cache-card__readonly-input" title={escapeControlChars(src(entry))}>
                   {highlightQuery
@@ -145,13 +146,13 @@ function CacheEntryCard({
               </div>
             </div>
             <div className="cache-card__field">
-              <span className="cache-card__field-label">译文</span>
+              <span className="cache-card__field-label">{t('译文')}</span>
               <div className="cache-card__input-wrap">
                 <input
                   className="cache-card__input cache-card__input--zh"
                   value={escapeControlChars(dst(entry))}
                   onChange={(e) => onEntryChange(entry.index, 'pre_dst', unescapeControlChars(e.target.value))}
-                  placeholder="译文"
+                  placeholder={t('译文')}
                   title={escapeControlChars(dst(entry))}
                 />
                 {highlightQuery && (
@@ -186,7 +187,7 @@ function CacheEntryCard({
                 className="cache-card__textarea cache-card__textarea--zh"
                 value={escapeControlChars(entry.pre_dst || entry.pre_zh || '')}
                 onChange={(e) => onEntryChange(entry.index, 'pre_dst', unescapeControlChars(e.target.value))}
-                placeholder="预翻译"
+                placeholder={t('预翻译')}
                 rows={3}
               />
             </div>
@@ -196,7 +197,7 @@ function CacheEntryCard({
                 className="cache-card__textarea cache-card__textarea--zh"
                 value={escapeControlChars(entry.proofread_dst || entry.proofread_zh || '')}
                 onChange={(e) => onEntryChange(entry.index, 'proofread_dst', unescapeControlChars(e.target.value))}
-                placeholder="校对"
+                placeholder={t('校对')}
                 rows={3}
               />
             </div>
@@ -225,7 +226,7 @@ function SearchResultCard({
   idx }: {
   result: CacheSearchResult;
   query: string;
-  onJumpToFile: (filename: string, index: number) => void;
+  onJumpToFile: (filename: string, index: number, expectSrc?: string) => void;
   nameDict: Map<string, string>;
   selected: boolean;
   onSelect: () => void;
@@ -244,20 +245,20 @@ function SearchResultCard({
       type="button"
       className={`search-result-card${selected ? ' search-result-card--selected' : ''}`}
       data-search-idx={idx}
-      onClick={() => { onSelect(); onJumpToFile(result.filename, result.index); }}
+      onClick={() => { onSelect(); onJumpToFile(result.filename, result.index, result.post_src); }}
       onContextMenu={(e) => {
         e.preventDefault();
         onSelect();
         onContextMenu(e);
       }}
-      title={`跳转到 ${result.filename} #${result.index}`}
+      title={t('跳转到 {0} #{1}', result.filename, result.index)}
     >
       <div className="search-result-card__header">
         {(result.match_src || result.match_dst || result.match_problem) && (
           <span className="search-result-card__match-badges">
-            {result.match_src && <span className="search-result-card__badge search-result-card__badge--src">原文</span>}
-            {result.match_dst && <span className="search-result-card__badge search-result-card__badge--dst">译文</span>}
-            {result.match_problem && <span className="search-result-card__badge search-result-card__badge--problem">问题</span>}
+            {result.match_src && <span className="search-result-card__badge search-result-card__badge--src">{t('原文')}</span>}
+            {result.match_dst && <span className="search-result-card__badge search-result-card__badge--dst">{t('译文')}</span>}
+            {result.match_problem && <span className="search-result-card__badge search-result-card__badge--problem">{t('问题')}</span>}
           </span>
         )}
         <span className="search-result-card__file">{result.filename}</span>
@@ -273,13 +274,13 @@ function SearchResultCard({
       )}
       {result.post_src && (
         <div className="search-result-card__line">
-          <span className="search-result-card__label">原文</span>
+          <span className="search-result-card__label">{t('原文')}</span>
           <span className="search-result-card__text" title={escapeControlChars(result.post_src)}><HighlightText text={escapeControlChars(result.post_src)} query={query} /></span>
         </div>
       )}
       {result.pre_dst && (
         <div className="search-result-card__line">
-          <span className="search-result-card__label">译文</span>
+          <span className="search-result-card__label">{t('译文')}</span>
           <span className="search-result-card__text search-result-card__text--dst" title={escapeControlChars(result.pre_dst)}><HighlightText text={escapeControlChars(result.pre_dst)} query={query} /></span>
         </div>
       )}
@@ -365,7 +366,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
         await invoke('reveal_file', { path: `${baseDir}\\${filename}` });
       }
     } catch (err) {
-      setLocalError(normalizeError(err, '在文件管理器中浏览失败'));
+      setLocalError(normalizeError(err, t('在文件管理器中浏览失败')));
     }
   }, [cacheDir]);
 
@@ -446,7 +447,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
   const [replacePreviewTotal, setReplacePreviewTotal] = useState(0);
 
   // Scroll-to-entry after clicking search result
-  const [scrollToIndex, setScrollToIndex] = useState<number | null>(null);
+  const [scrollTarget, setScrollTarget] = useState<{ index: number; src?: string } | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const scrollPositionsRef = useRef<Map<string, number>>(new Map());
   const pendingScrollRestoreRef = useRef<{ file: string; top: number } | null>(null);
@@ -488,7 +489,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
         setCacheDir(res.cache_dir || '');
         setSelectedFile((prev) => (prev && files.some((file) => file.name === prev) ? prev : null));
       } catch (err) {
-        setError(normalizeError(err, '加载缓存列表失败'));
+        setError(normalizeError(err, t('加载缓存列表失败')));
       } finally {
         if (showPageLoading) {
           setLoading(false);
@@ -620,7 +621,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
         }
       })
       .catch((err) => {
-        if (!cancelled) setError(normalizeError(err, '加载缓存内容失败'));
+        if (!cancelled) setError(normalizeError(err, t('加载缓存内容失败')));
       })
       .finally(() => {
         if (!cancelled) setLoadingEntries(false);
@@ -642,7 +643,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
       setSearchTotal(res.total);
       setSelectedSearchIdx(-1);
     } catch (err) {
-      setLocalError(normalizeError(err, '全局搜索失败'));
+      setLocalError(normalizeError(err, t('全局搜索失败')));
       setSearchResults([]);
       setSearchTotal(0);
     } finally {
@@ -658,7 +659,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
       entriesMapRef.current.set(selectedFile, res.entries);
       setEntries(res.entries);
     } catch (err) {
-      setLocalError(normalizeError(err, '刷新缓存内容失败'));
+      setLocalError(normalizeError(err, t('刷新缓存内容失败')));
     } finally {
       setLoadingEntries(false);
     }
@@ -713,11 +714,28 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
 
   // Scroll to entry after jumping from search result
   useEffect(() => {
-    if (scrollToIndex === null || loadingEntries) return;
+    if (scrollTarget === null || loadingEntries) return;
     // Small delay to ensure DOM is rendered
     const timer = setTimeout(() => {
+      // 删除条目后 index 会整段位移，搜索/问题列表里的 index 可能已过期；
+      // 先用原文内容校正跳转目标（多处同文时取离原 index 最近的一条）
+      let targetIndex = scrollTarget.index;
+      if (scrollTarget.src) {
+        const at = entries.find((e) => e.index === targetIndex);
+        if (!at || src(at) !== scrollTarget.src) {
+          let best: number | null = null;
+          for (const e of entries) {
+            if (src(e) !== scrollTarget.src) continue;
+            if (best === null
+                || Math.abs(e.index - scrollTarget.index) < Math.abs(best - scrollTarget.index)) {
+              best = e.index;
+            }
+          }
+          if (best !== null) targetIndex = best;
+        }
+      }
       const scope = listRef.current ?? document;
-      const el = scope.querySelector(`[data-cache-index="${scrollToIndex}"]`);
+      const el = scope.querySelector(`[data-cache-index="${targetIndex}"]`);
       if (el) {
         el.scrollIntoView({ behavior: 'instant', block: 'center' });
         if (selectedFile && listRef.current) {
@@ -726,10 +744,10 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
         el.classList.add('cache-card--highlight');
         setTimeout(() => el.classList.remove('cache-card--highlight'), 2000);
       }
-      setScrollToIndex(null);
+      setScrollTarget(null);
     }, 100);
     return () => clearTimeout(timer);
-  }, [scrollToIndex, loadingEntries, selectedFile]);
+  }, [scrollTarget, loadingEntries, selectedFile, entries]);
 
   // Auto-search with debounce
   useEffect(() => {
@@ -790,6 +808,16 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
       entriesMapRef.current.set(selectedFile, reindexed);
       return reindexed;
     });
+    // 条目重编号后，搜索结果与问题列表里同文件的旧 index 会整段位移，
+    // 就地同步修正，否则后续跳转全部错位
+    setSearchResults((prev) => prev
+      .filter((r) => !(r.filename === selectedFile && r.index === index))
+      .map((r) => (r.filename === selectedFile && r.index > index
+        ? { ...r, index: r.index - 1 } : r)));
+    setProblems((prev) => prev
+      .filter((p) => !(p.filename === selectedFile && p.index === index))
+      .map((p) => (p.filename === selectedFile && p.index > index
+        ? { ...p, index: p.index - 1 } : p)));
     setDirtyFiles((prev) => new Set(prev).add(selectedFile));
     setInfo(null);
   };
@@ -815,9 +843,12 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
         next.delete(targetFile);
         return next;
       });
-      setInfo(targetFile === selectedFile ? '已保存并重建缓存' : `已保存 ${targetFile}`);
+      setInfo(targetFile === selectedFile ? t('已保存并重建缓存') : t('已保存 {0}', targetFile));
+      // 保存后缓存已重建，刷新搜索结果与问题列表，使其 index 与新缓存对齐
+      if (searchQuery.trim()) void runGlobalSearch();
+      if (problems.length > 0) void loadProblems();
     } catch (err) {
-      setLocalError(normalizeError(err, '保存缓存失败'));
+      setLocalError(normalizeError(err, t('保存缓存失败')));
     } finally {
       setSaving(false);
     }
@@ -844,7 +875,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
         }
         savedFiles.push(file);
       } catch (err) {
-        lastError = normalizeError(err, `保存 ${file} 失败`);
+        lastError = normalizeError(err, t('保存 {0} 失败', file));
       }
     }
     // 清除成功保存的文件的 dirty 标记
@@ -856,7 +887,12 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
     if (lastError) {
       setLocalError(lastError);
     } else {
-      setInfo(`已保存 ${savedFiles.length} 个文件`);
+      setInfo(t('已保存 {0} 个文件', savedFiles.length));
+    }
+    // 保存后缓存已重建，刷新搜索结果与问题列表，使其 index 与新缓存对齐
+    if (savedFiles.length > 0) {
+      if (searchQuery.trim()) void runGlobalSearch();
+      if (problems.length > 0) void loadProblems();
     }
     setSavingAll(false);
   };
@@ -869,7 +905,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
       const res = await fetchProjectProblems(projectId);
       setProblems(res.problems);
     } catch (err) {
-      setLocalError(normalizeError(err, '加载问题列表失败'));
+      setLocalError(normalizeError(err, t('加载问题列表失败')));
     } finally {
       setLoadingProblems(false);
     }
@@ -953,15 +989,15 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
       const common = (config.common as Record<string, unknown>) || {};
       const existingKeys: string[] = Array.isArray(common.retranslKey) ? common.retranslKey : [];
       if (existingKeys.includes(keyword)) {
-        setInfo(`「${keyword}」已在重翻关键字列表中`);
+        setInfo(t('「{0}」已在重翻关键字列表中', keyword));
         return;
       }
       common.retranslKey = [...existingKeys, keyword];
       config.common = common;
       await updateProjectConfig(projectId, { config, config_file_name: configFileName });
-      setInfo(`已将「${keyword}」加入重翻关键字`);
+      setInfo(t('已将「{0}」加入重翻关键字', keyword));
     } catch (err) {
-      setLocalError(normalizeError(err, '添加重翻关键字失败'));
+      setLocalError(normalizeError(err, t('添加重翻关键字失败')));
     }
   }, [projectId, configFileName]);
 
@@ -990,8 +1026,8 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
   const handleDeleteSelectedFiles = useCallback(async (filenames: string[]) => {
     if (!projectId || filenames.length === 0) return;
     const msg = filenames.length === 1
-      ? `确定要删除缓存文件「${filenames[0]}」吗？此操作不可撤销。`
-      : `确定要删除 ${filenames.length} 个缓存文件吗？此操作不可撤销。`;
+      ? t('确定要删除缓存文件「{0}」吗？此操作不可撤销。', filenames[0])
+      : t('确定要删除 {0} 个缓存文件吗？此操作不可撤销。', filenames.length);
     if (!confirm(msg)) return;
     try {
       const res = await deleteCacheFiles(projectId, filenames);
@@ -1014,11 +1050,11 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
         for (const f of res.deleted_files) next.delete(f);
         return next;
       });
-      setInfo(`已删除 ${res.deleted_files.length} 个缓存文件`);
+      setInfo(t('已删除 {0} 个缓存文件', res.deleted_files.length));
       // 刷新文件列表
       void loadCacheFiles();
     } catch (err) {
-      setLocalError(normalizeError(err, '删除缓存文件失败'));
+      setLocalError(normalizeError(err, t('删除缓存文件失败')));
     }
   }, [projectId, selectedFile, loadCacheFiles]);
 
@@ -1077,15 +1113,17 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
   }, [sidebarTab, cacheFiles]);
 
   // Jump from search result to file editor
-  const handleJumpToFile = (filename: string, index: number) => {
+  const handleJumpToFile = (filename: string, index: number, expectSrc?: string) => {
     if (filename === selectedFile) {
-      setScrollToIndex(index);
+      setScrollTarget({ index, src: expectSrc });
       return;
     }
     if (selectedFile) {
       entriesMapRef.current.set(selectedFile, entries);
     }
-    prepareFileSwitch(filename);
+    rememberCurrentScrollPosition();
+    // 跳转优先：清掉切档滚动还原，避免与跳转定位竞争
+    pendingScrollRestoreRef.current = null;
     const cachedEntries = entriesMapRef.current.get(filename);
     pendingListEnterRef.current = true;
     setListEntering(false);
@@ -1096,7 +1134,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
     setEntries(cachedEntries ?? []);
     setLoadingEntries(!cachedEntries);
     setSelectedFile(filename);
-    setScrollToIndex(index);
+    setScrollTarget({ index, src: expectSrc });
     setLocalError(null);
     setInfo(null);
   };
@@ -1111,7 +1149,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
       setReplacePreview(res.file_details);
       setReplacePreviewTotal(res.total_matches);
     } catch (err) {
-      setLocalError(normalizeError(err, '替换预览失败'));
+      setLocalError(normalizeError(err, t('替换预览失败')));
     } finally {
       setReplacing(false);
     }
@@ -1120,7 +1158,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
   // Replace execute
   const handleReplaceExecute = async () => {
     if (!replaceQuery.trim()) return;
-    if (!confirm(`确定要在 ${replacePreviewTotal} 处将「${replaceQuery}」替换为「${replaceWith}」吗？此操作不可撤销。`)) {
+    if (!confirm(t('确定要在 {0} 处将「{1}」替换为「{2}」吗？此操作不可撤销。', replacePreviewTotal, replaceQuery, replaceWith))) {
       return;
     }
     setReplacing(true);
@@ -1132,7 +1170,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
       setShowReplace(false);
       setReplaceQuery('');
       setReplaceWith('');
-      setInfo(`已替换 ${res.total_matches} 处（涉及 ${res.total_files} 个文件），请保存后生效`);
+      setInfo(t('已替换 {0} 处（涉及 {1} 个文件），请保存后生效', res.total_matches, res.total_files));
       // 将后端返回的修改后 entries 存入 entriesMap，并标记所有受影响文件为 dirty
       const affectedFiles: string[] = [];
       for (const fd of res.file_details) {
@@ -1158,7 +1196,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
         await runGlobalSearch();
       }
     } catch (err) {
-      setLocalError(normalizeError(err, '全局替换失败'));
+      setLocalError(normalizeError(err, t('全局替换失败')));
     } finally {
       setReplacing(false);
     }
@@ -1167,8 +1205,8 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
   if (loading && cacheFiles.length === 0) {
     return (
       <div className="project-cache-page" style={cacheBrowserFontStyle}>
-        <PageHeader className="project-cache-page__header" title="缓存与问题" />
-        <LoadingState title="加载缓存列表中…" description="正在读取项目缓存文件。" />
+        <PageHeader className="project-cache-page__header" title={t('缓存与问题')} />
+        <LoadingState title={t('加载缓存列表中…')} description={t('正在读取项目缓存文件。')} />
       </div>
     );
   }
@@ -1176,18 +1214,18 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
     <div className="project-cache-page" style={cacheBrowserFontStyle}>
       <PageHeader
         className="project-cache-page__header"
-        title="缓存与问题"
-        description="在这里可以浏览翻译问题、手动润色，或通过删除缓存句触发部分重翻。最终结果将基于这些缓存来构建。"
+        title={t('缓存与问题')}
+        description={t('在这里可以浏览翻译问题、手动润色，或通过删除缓存句触发部分重翻。最终结果将基于这些缓存来构建。')}
         actions={cacheDir ? (
           <Button variant="secondary" onClick={() => void invoke('open_folder', { path: cacheDir })} title={cacheDir}>
-            📂 打开缓存文件夹
+            {t('📂 打开缓存文件夹')}
           </Button>
         ) : null}
         status={
           <>
-            {error && <InlineFeedback tone="error" title="加载缓存失败" description={error} />}
-            {localError && <InlineFeedback tone="error" title="操作失败" description={localError} />}
-            {info && <InlineFeedback className="inline-alert--floating" tone="success" title="操作成功" description={info} onDismiss={() => setInfo(null)} />}
+            {error && <InlineFeedback tone="error" title={t('加载缓存失败')} description={error} />}
+            {localError && <InlineFeedback tone="error" title={t('操作失败')} description={localError} />}
+            {info && <InlineFeedback className="inline-alert--floating" tone="success" title={t('操作成功')} description={info} onDismiss={() => setInfo(null)} />}
           </>
         }
       />
@@ -1204,21 +1242,21 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
               className={`cache-sidebar-tab ${sidebarTab === 'files' ? 'cache-sidebar-tab--active' : ''}`}
               onClick={() => setSidebarTab('files')}
             >
-              文件{dirtyFiles.size > 0 ? <span className="cache-sidebar-tab__badge">{dirtyFiles.size}</span> : ''}
+              {t('文件')}{dirtyFiles.size > 0 ? <span className="cache-sidebar-tab__badge">{dirtyFiles.size}</span> : ''}
             </button>
             <button
               type="button"
               className={`cache-sidebar-tab ${sidebarTab === 'search' ? 'cache-sidebar-tab--active' : ''}`}
               onClick={() => setSidebarTab('search')}
             >
-              搜索
+              {t('搜索')}
             </button>
             <button
               type="button"
               className={`cache-sidebar-tab ${sidebarTab === 'problems' ? 'cache-sidebar-tab--active' : ''}`}
               onClick={() => { setSidebarTab('problems'); void loadProblems(); }}
             >
-              问题{problems.length > 0 ? <span className="cache-sidebar-tab__badge">{problems.length}</span> : ''}
+              {t('问题')}{problems.length > 0 ? <span className="cache-sidebar-tab__badge">{problems.length}</span> : ''}
             </button>
           </div>
 
@@ -1226,7 +1264,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
           {sidebarTab === 'files' && (
             <div className="cache-sidebar-tab-content">
               <div className="cache-layout__sidebar-header">
-                <h3>缓存文件</h3>
+                <h3>{t('缓存文件')}</h3>
                 <div className="cache-layout__sidebar-header-actions">
                   {dirtyFiles.size > 0 && (
                     <Button
@@ -1235,9 +1273,9 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                       className="cache-file-save-all"
                       onClick={() => void handleSaveAll()}
                       disabled={savingAll}
-                      title={`保存 ${dirtyFiles.size} 个有修改的文件`}
+                      title={t('保存 {0} 个有修改的文件', dirtyFiles.size)}
                     >
-                      {savingAll ? '⏳' : `💾 全部保存 (${dirtyFiles.size})`}
+                      {savingAll ? '⏳' : t('💾 全部保存 ({0})', dirtyFiles.size)}
                     </Button>
                   )}
                   <button
@@ -1245,8 +1283,8 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                     className={`icon-btn icon-btn--refresh${refreshingFiles ? ' icon-btn--spinning' : ''}`}
                     onClick={() => void loadCacheFiles()}
                     disabled={refreshingFiles}
-                    title="刷新缓存文件列表"
-                    aria-label="刷新缓存文件列表"
+                    title={t('刷新缓存文件列表')}
+                    aria-label={t('刷新缓存文件列表')}
                   >
                     <svg viewBox="0 0 16 16" width="15" height="15" fill="none">
                       <path d="M13.5 8a5.5 5.5 0 11-1.4-3.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -1257,21 +1295,21 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
               </div>
               {selectedFiles.size > 0 && (
                 <div className="cache-file-list__selection-bar">
-                  <span className="cache-file-list__selection-count">已选择 {selectedFiles.size} 个文件</span>
+                  <span className="cache-file-list__selection-count">{t('已选择 {0} 个文件', selectedFiles.size)}</span>
                   <div className="cache-file-list__selection-actions">
                     <button
                       type="button"
                       className="cache-file-list__selection-delete"
                       onClick={() => void handleDeleteSelectedFiles(Array.from(selectedFiles))}
                     >
-                      删除
+                      {t('删除')}
                     </button>
                     <button
                       type="button"
                       className="cache-file-list__selection-clear"
                       onClick={() => setSelectedFiles(new Set())}
                     >
-                      取消选择
+                      {t('取消选择')}
                     </button>
                   </div>
                 </div>
@@ -1330,10 +1368,10 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                       }}
                     >
                       <span className="cache-file-item__name">
-                        {dirtyFiles.has(file.name) && <span className="cache-file-item__dot" title="有未保存修改" />}
+                        {dirtyFiles.has(file.name) && <span className="cache-file-item__dot" title={t('有未保存修改')} />}
                         {file.name}
                       </span>
-                      <span className="cache-file-item__size">{file.entry_count != null ? `${file.entry_count} 行` : formatSize(file.size)}</span>
+                      <span className="cache-file-item__size">{file.entry_count != null ? t('{0} 行', file.entry_count) : formatSize(file.size)}</span>
                     </button>
                   );
                 })}
@@ -1348,7 +1386,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                 <input
                   type="text"
                   className="cache-search cache-search--global"
-                  placeholder="搜索内容…"
+                  placeholder={t('搜索内容…')}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
@@ -1357,10 +1395,10 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                   value={searchField}
                   onChange={(e) => setSearchField(e.target.value as CacheSearchField)}
                 >
-                  <option value="all">全部</option>
-                  <option value="src">仅原文</option>
-                  <option value="dst">仅译文</option>
-                  <option value="problem">仅问题</option>
+                  <option value="all">{t('全部')}</option>
+                  <option value="src">{t('仅原文')}</option>
+                  <option value="dst">{t('仅译文')}</option>
+                  <option value="problem">{t('仅问题')}</option>
                 </CustomSelect>
               </div>
 
@@ -1370,14 +1408,14 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                   type="button"
                   className="cache-replace-toggle__btn"
                   onClick={() => { setShowReplace(!showReplace); setReplaceQuery(searchQuery); }}
-                  title={showReplace ? '隐藏替换' : '显示替换'}
+                  title={showReplace ? t('隐藏替换') : t('显示替换')}
                 >
-                  {showReplace ? '▾ 替换' : '▸ 替换'}
+                  {showReplace ? t('▾ 替换') : t('▸ 替换')}
                 </button>
-                {searching && <span className="cache-search-status">搜索中…</span>}
+                {searching && <span className="cache-search-status">{t('搜索中…')}</span>}
                 {!searching && searchQuery.trim() && (
                   <span className="cache-search-status">
-                    {searchTotal > 0 ? `${searchTotal} 条结果` : '无匹配结果'}
+                    {searchTotal > 0 ? t('{0} 条结果', searchTotal) : t('无匹配结果')}
                   </span>
                 )}
               </div>
@@ -1386,14 +1424,14 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                   <input
                     type="text"
                     className="cache-search cache-search--replace"
-                    placeholder="搜索内容…"
+                    placeholder={t('搜索内容…')}
                     value={replaceQuery}
                     onChange={(e) => setReplaceQuery(e.target.value)}
                   />
                   <input
                     type="text"
                     className="cache-search cache-search--replace"
-                    placeholder="替换为…"
+                    placeholder={t('替换为…')}
                     value={replaceWith}
                     onChange={(e) => setReplaceWith(e.target.value)}
                   />
@@ -1402,9 +1440,9 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                     value={replaceField}
                     onChange={(e) => setReplaceField(e.target.value as CacheReplaceField)}
                   >
-                    <option value="dst">译文</option>
-                    <option value="src">原文</option>
-                    <option value="all">全部</option>
+                    <option value="dst">{t('译文')}</option>
+                    <option value="src">{t('原文')}</option>
+                    <option value="all">{t('全部')}</option>
                   </CustomSelect>
                   <div className="cache-replace-actions">
                     <Button
@@ -1412,25 +1450,25 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                       disabled={replacing || !replaceQuery.trim()}
                       onClick={() => void handleReplacePreview()}
                     >
-                      预览
+                      {t('预览')}
                     </Button>
                     <Button
                       variant="primary"
                       disabled={replacing || !replaceQuery.trim() || replacePreviewTotal === 0}
                       onClick={() => void handleReplaceExecute()}
                     >
-                      {replacing ? '替换中…' : '替换'}
+                      {replacing ? t('替换中…') : t('替换')}
                     </Button>
                   </div>
                   {replacePreview !== null && (
                     <div className="cache-replace-preview">
                       <div className="cache-replace-preview__summary">
-                        共 {replacePreviewTotal} 处匹配，{replacePreview.length} 个文件
+                        {t('共 {0} 处匹配，{1} 个文件', replacePreviewTotal, replacePreview.length)}
                       </div>
                       {replacePreview.map((fd) => (
                         <div key={fd.filename} className="cache-replace-preview__file">
                           <span className="cache-replace-preview__filename">{fd.filename}</span>
-                          <span className="cache-replace-preview__count">{fd.matches} 处</span>
+                          <span className="cache-replace-preview__count">{t('{0} 处', fd.matches)}</span>
                         </div>
                       ))}
                     </div>
@@ -1449,7 +1487,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                     setSelectedSearchIdx((i) => {
                       const next = Math.min(i + 1, searchResults.length - 1);
                       if (next >= 0 && next !== i) {
-                        handleJumpToFile(searchResults[next].filename, searchResults[next].index);
+                        handleJumpToFile(searchResults[next].filename, searchResults[next].index, searchResults[next].post_src);
                       }
                       return next;
                     });
@@ -1458,7 +1496,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                     setSelectedSearchIdx((i) => {
                       const next = Math.max(i - 1, 0);
                       if (next !== i) {
-                        handleJumpToFile(searchResults[next].filename, searchResults[next].index);
+                        handleJumpToFile(searchResults[next].filename, searchResults[next].index, searchResults[next].post_src);
                       }
                       return next;
                     });
@@ -1492,11 +1530,11 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
           {/* Tab: Problems */}
           {sidebarTab === 'problems' && (
             <div className="cache-problems-panel">
-              <div className="cache-problems-hint">点击+号加入重翻关键字</div>
+              <div className="cache-problems-hint">{t('点击+号加入重翻关键字')}</div>
               {loadingProblems ? (
-                <div className="cache-problems-loading">加载问题中…</div>
+                <div className="cache-problems-loading">{t('加载问题中…')}</div>
               ) : problems.length === 0 ? (
-                <div className="cache-problems-empty">暂未发现问题</div>
+                <div className="cache-problems-empty">{t('暂未发现问题')}</div>
               ) : (
                 <div className="cache-problems-groups">
                   {problemStats.map(([type, items]) => (
@@ -1504,10 +1542,10 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                       <div
                         className="cache-problems-group__header"
                         onClick={() => handleProblemClick(type)}
-                        title={`点击搜索「${type}」类型问题`}
+                        title={t('点击搜索「{0}」类型问题', t(type))}
                       >
                         <span className="cache-problems-group__summary">
-                          <span className="cache-problems-group__type">{type}</span>
+                          <span className="cache-problems-group__type">{t(type)}</span>
                         </span>
                         <span className="cache-problems-group__count">{items.length}</span>
                         <button
@@ -1521,8 +1559,8 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                               left: rect.right + 10 };
                             setRetranslEditor((cur) => (cur && cur.type === type ? null : { type, draft: type, anchor }));
                           }}
-                          title={`编辑并加入重翻关键字`}
-                          aria-label={`编辑并加入「${type}」到重翻关键字`}
+                          title={t('编辑并加入重翻关键字')}
+                          aria-label={t('编辑并加入「{0}」到重翻关键字', type)}
                           aria-expanded={retranslEditor?.type === type}
                         >
                           +
@@ -1532,12 +1570,12 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                             ref={retranslPopoverRef}
                             className="retransl-popover"
                             role="dialog"
-                            aria-label="编辑重翻关键字"
+                            aria-label={t('编辑重翻关键字')}
                             onClick={(e) => e.stopPropagation()}
                             style={{ top: retranslEditor.anchor.top, left: retranslEditor.anchor.left }}
                           >
                             <div className="retransl-popover__arrow" aria-hidden="true" />
-                            <label className="retransl-popover__label">加入重翻关键字</label>
+                            <label className="retransl-popover__label">{t('加入重翻关键字')}</label>
                             <input
                               ref={retranslInputRef}
                               type="text"
@@ -1556,7 +1594,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                                   setRetranslEditor(null);
                                 }
                               }}
-                              placeholder="关键字"
+                              placeholder={t('关键字')}
                               autoFocus
                             />
                             <div className="retransl-popover__actions">
@@ -1565,7 +1603,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                                 className="retransl-popover__btn retransl-popover__btn--ghost"
                                 onClick={() => setRetranslEditor(null)}
                               >
-                                取消
+                                {t('取消')}
                               </button>
                               <button
                                 type="button"
@@ -1578,7 +1616,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                                   void handleAddToRetranslKey(kw);
                                 }}
                               >
-                                加入
+                                {t('加入')}
                               </button>
                             </div>
                           </div>
@@ -1597,18 +1635,18 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
           onPointerDown={handleResizerPointerDown}
           role="separator"
           aria-orientation="vertical"
-          aria-label="调整文件列表宽度"
+          aria-label={t('调整文件列表宽度')}
         />
 
         <div className="cache-layout__main">
           {selectedFile ? (
             <Panel
               title={selectedFile}
-              description={`${total} 句 · ${translated} 已翻译 · ${withProblems} 有问题`}
+              description={t('{0} 句 · {1} 已翻译 · {2} 有问题', total, translated, withProblems)}
               actions={(
                 <div className="cache-panel-actions">
                   <Button onClick={() => void handleSave()} disabled={saving || !dirty}>
-                    {saving ? '保存中…' : '保存'}
+                    {saving ? t('保存中…') : t('保存')}
                   </Button>
                 </div>
               )}
@@ -1616,7 +1654,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
               <div className="cache-toolbar">
                 <input
                   type="text"
-                  placeholder="搜索原文或译文…"
+                  placeholder={t('搜索原文或译文…')}
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="cache-search"
@@ -1627,14 +1665,14 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                     checked={filterProblems}
                     onChange={(e) => setFilterProblems(e.target.checked)}
                   />
-                  只看问题句
+                  {t('只看问题句')}
                 </label>
               </div>
 
               <div className="cache-card-list-wrapper">
                 {loadingEntries && (
                   <div className="cache-card-list-loading">
-                    <strong>加载中…</strong>
+                    <strong>{t('加载中…')}</strong>
                   </div>
                 )}
                 <div
@@ -1655,13 +1693,13 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                     />
                   ))}
                   {filteredEntries.length === 0 && !loadingEntries && (
-                    <EmptyState title="无匹配条目" description="尝试更换搜索关键词。" />
+                    <EmptyState title={t('无匹配条目')} description={t('尝试更换搜索关键词。')} />
                   )}
                 </div>
               </div>
             </Panel>
           ) : (
-            <EmptyState className="cache-layout__empty" title="选择一个缓存文件" description="从左侧选择缓存文件查看翻译内容，或使用全局搜索。" />
+            <EmptyState className="cache-layout__empty" title={t('选择一个缓存文件')} description={t('从左侧选择缓存文件查看翻译内容，或使用全局搜索。')} />
           )}
         </div>
       </div>
@@ -1682,7 +1720,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
             }}
           >
             <span className="cache-context-menu__icon" aria-hidden="true">📂</span>
-            <span className="cache-context-menu__label">在文件管理器中浏览</span>
+            <span className="cache-context-menu__label">{t('在文件管理器中浏览')}</span>
           </button>
           {contextMenu.showDelete && (
             <button
@@ -1696,7 +1734,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
             >
               <span className="cache-context-menu__icon" aria-hidden="true">🗑</span>
               <span className="cache-context-menu__label">
-                删除{contextMenu.filenames.length > 1 ? ` (${contextMenu.filenames.length} 个文件)` : ''}
+                {t('删除')}{contextMenu.filenames.length > 1 ? t(' ({0} 个文件)', contextMenu.filenames.length) : ''}
               </span>
             </button>
           )}
