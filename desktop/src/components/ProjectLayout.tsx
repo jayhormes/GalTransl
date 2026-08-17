@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
 import { decodeProjectDir } from '../lib/api';
 import { loadLastProjectTab, saveLastProjectTab } from '../lib/projectTabMemory';
+import { t } from '../lib/i18n';
 
 const ProjectTranslatePage = lazy(async () => {
   const mod = await import('../pages/ProjectTranslatePage');
@@ -41,11 +42,11 @@ function loadConfigFileName(projectDir: string): string {
 
 /** Tab path → component mapping */
 const TAB_MAP: { path: string; label: string }[] = [
-  { path: 'translate', label: '翻译工作台' },
-  { path: 'cache', label: '缓存与问题' },
-  { path: 'config', label: '配置编辑' },
-  { path: 'dictionary', label: '项目字典' },
-  { path: 'names', label: '人名翻译' },
+  { path: 'translate', label: t('翻译工作台') },
+  { path: 'cache', label: t('缓存与问题') },
+  { path: 'config', label: t('配置编辑') },
+  { path: 'dictionary', label: t('项目字典') },
+  { path: 'names', label: t('人名翻译') },
 ];
 
 /** Shared context passed to every child page */
@@ -123,7 +124,7 @@ export function ProjectLayout() {
 
   return (
     <div className="project-layout">
-      <Suspense fallback={<div className="inline-feedback">页面加载中…</div>}>
+      <Suspense fallback={<div className="inline-feedback">{t('页面加载中…')}</div>}>
         {activeTab === 'translate' ? <ProjectTranslatePage ctx={ctx} /> : null}
         {activeTab === 'config' ? <ProjectConfigPage ctx={ctx} /> : null}
         {shouldRenderDictionary ? (

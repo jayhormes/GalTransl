@@ -23,6 +23,7 @@ import {
   stopProjectTranslation,
   submitJob } from '../lib/api';
 import { normalizeError } from '../lib/errors';
+import { t } from '../lib/i18n';
 import { usePrefersReducedMotion, LAUNCH, STRIP_BOOT, BAR_SURGE, COMPLETE, FRESH_HIGHLIGHT_MS } from '../lib/motion';
 import {
   RuntimeErrorRow,
@@ -83,7 +84,7 @@ function uniqueNonEmpty(values: string[]): string[] {
 
 function collectBackendModels(config: Record<string, unknown> | null): { backend: string; model: string } {
   if (!config) {
-    return { backend: '未配置后端类型', model: '未填写模型' };
+    return { backend: t('未配置后端类型'), model: t('未填写模型') };
   }
 
   const enabledBackends: string[] = [];
@@ -106,8 +107,8 @@ function collectBackendModels(config: Record<string, unknown> | null): { backend
   }
 
   return {
-    backend: uniqueNonEmpty(enabledBackends).join(' / ') || '未配置后端类型',
-    model: uniqueNonEmpty(models).join(' / ') || '未填写模型',
+    backend: uniqueNonEmpty(enabledBackends).join(' / ') || t('未配置后端类型'),
+    model: uniqueNonEmpty(models).join(' / ') || t('未填写模型'),
   };
 }
 
@@ -116,7 +117,7 @@ function summarizeBackendUsage(projectDir: string, projectBackendConfig: Record<
   const activeConfig = profile ?? projectBackendConfig;
   const { model } = collectBackendModels(activeConfig);
   return {
-    backend: profile ? name : '自定义后端',
+    backend: profile ? name : t('自定义后端'),
     model,
     profile: name,
   };
@@ -232,7 +233,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
       setRuntimeError(null);
     } catch (error) {
       if (!silent) {
-        setRuntimeError(normalizeError(error, '读取运行时快照失败'));
+        setRuntimeError(normalizeError(error, t('读取运行时快照失败')));
       }
     }
   }, [projectId]);
@@ -453,7 +454,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
         setJobs((current) => [createdJob, ...current.filter((job) => job.job_id !== createdJob.job_id)]);
         await refreshRuntime(true);
       } catch (error) {
-        const message = normalizeError(error, '提交任务失败');
+        const message = normalizeError(error, t('提交任务失败'));
         setSubmitError(message);
         throw error;
       } finally {
@@ -465,7 +466,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
 
   const handleStartTranslation = useCallback(() => {
     if (!projectDir || !selectedTranslator || !isSelectedTranslatorValid) {
-      setSubmitError('请选择翻译模板。');
+      setSubmitError(t('请选择翻译模板。'));
       return;
     }
     setSubmitError(null);
@@ -538,7 +539,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
       await refreshRuntime();
       await refreshJobs();
     } catch (error) {
-      const message = normalizeError(error, '停止任务失败');
+      const message = normalizeError(error, t('停止任务失败'));
       setSubmitError(message);
       void refreshRuntime();
       void refreshJobs();
@@ -571,7 +572,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
   const backendUsageSummary = useMemo(
     () => projectDir
       ? summarizeBackendUsage(projectDir, projectBackendConfig)
-      : { backend: '未选择项目', model: '未选择项目', profile: '' },
+      : { backend: t('未选择项目'), model: t('未选择项目'), profile: '' },
     [projectDir, projectBackendConfig],
   );
   const backendDisplayText = `${backendUsageSummary.backend}:${backendUsageSummary.model}`;
@@ -586,16 +587,16 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
     [runtimeMatchesProject, runtime?.retransl_stats],
   );
   const statusTone = runtimeStage === '检查模型可用性' ? 'checking-availability' : (currentJob?.status ?? 'pending');
-  const statusLabel = runtimeStage === '检查模型可用性' ? '测试模型可用性' : getStatusLabel(currentJob?.status);
+  const statusLabel = runtimeStage === '检查模型可用性' ? t('测试模型可用性') : getStatusLabel(currentJob?.status);
   const currentJobError = currentJob?.error?.trim() ?? '';
-  const cancelledToastTitle = currentJob?.translator === 'GenDic' ? 'GenDic 已停止' : '任务已取消';
+  const cancelledToastTitle = currentJob?.translator === 'GenDic' ? t('GenDic 已停止') : t('任务已取消');
   const cancelledToastDescription = useMemo(() => {
     if (!currentJob || currentJob.status !== 'cancelled') return currentJobError;
     if (currentJob.translator !== 'GenDic') return currentJobError;
     const addedEntries = Number(currentJob.gendic_added_entries ?? 0);
     const dupEntries = Number(currentJob.gendic_duplicated_entries ?? 0);
     if (Number.isFinite(addedEntries) && addedEntries >= 0 && Number.isFinite(dupEntries) && dupEntries >= 0) {
-      return `已使用当前结果生成字典，新增${addedEntries}条，重复${dupEntries}条`;
+      return t('已使用当前结果生成字典，新增{0}条，重复{1}条', addedEntries, dupEntries);
     }
     return currentJobError;
   }, [currentJob, currentJobError]);
@@ -609,7 +610,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
   const speedText = formatSpeed(summary?.translation_speed_lpm ?? 0);
   const etaText = formatEta(summary?.eta_seconds ?? 0);
   const elapsedText = formatElapsedTime(currentJob, nowMs);
-  const updatedAtText = summary?.updated_at ? formatDate(summary.updated_at) : '等待首次快照';
+  const updatedAtText = summary?.updated_at ? formatDate(summary.updated_at) : t('等待首次快照');
 
   useEffect(() => {
     if (!currentJob?.started_at) return;
@@ -649,7 +650,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
     if (!hasSelectedSuccessFileFilter) return '';
     const preview = selectedSuccessFiles.slice(0, 2);
     const extraCount = selectedSuccessFiles.length - preview.length;
-    return extraCount > 0 ? `${preview.join('、')} 等 ${selectedSuccessFiles.length} 个文件` : preview.join('、');
+    return extraCount > 0 ? t('{0} 等 {1} 个文件', preview.join('、'), selectedSuccessFiles.length) : preview.join('、');
   }, [hasSelectedSuccessFileFilter, selectedSuccessFiles]);
 
   const successEntries = useMemo(
@@ -673,7 +674,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
     || submitting
     || stopping
     || (!isCurrentProjectActive && !isSelectedTranslatorValid);
-  const primaryActionLabel = isCurrentProjectActive ? (stopping ? '停止中…' : '停止翻译') : (submitting ? '提交中…' : '启动翻译');
+  const primaryActionLabel = isCurrentProjectActive ? (stopping ? t('停止中…') : t('停止翻译')) : (submitting ? t('提交中…') : t('启动翻译'));
   const handlePrimaryAction = isCurrentProjectActive ? handleStopTranslation : handleStartTranslation;
   const primaryActionClassName = isCurrentProjectActive ? 'project-translate-page__stop-button' : '';
 
@@ -767,7 +768,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
             <span className="ptv2-cockpit__eyebrow">Translation Cockpit</span>
             <div className="ptv2-cockpit__title-row">
               <h1 className="ptv2-cockpit__title">
-                翻译工作台
+                {t('翻译工作台')}
                 {projectName ? (
                   <>
                     <span className="ptv2-cockpit__title-sep">·</span>
@@ -782,8 +783,8 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
                     className="ptv2-folder-iconbtn"
                     disabled={!projectDir}
                     onClick={() => handleOpenFolder(projectDir)}
-                    title={projectDir || '打开项目文件夹'}
-                    aria-label="打开项目文件夹"
+                    title={projectDir || t('打开项目文件夹')}
+                    aria-label={t('打开项目文件夹')}
                   >
                     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
                       <path
@@ -797,10 +798,10 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
                     </svg>
                   </button>
                   <div className="project-translate-page__folder-menu-dropdown" role="menu">
-                    <Button className="project-translate-page__folder-menu-item" disabled={!projectDir} onClick={() => handleOpenFolder(projectDir)} title={projectDir} variant="secondary">📂 项目文件夹</Button>
-                    <Button className="project-translate-page__folder-menu-item" disabled={!projectDir} onClick={() => handleOpenFolder(inputFolderPath)} title={inputFolderPath} variant="secondary">📥 输入文件夹</Button>
-                    <Button className="project-translate-page__folder-menu-item" disabled={!projectDir} onClick={() => handleOpenFolder(outputFolderPath)} title={outputFolderPath} variant="secondary">📤 输出文件夹</Button>
-                    <Button className="project-translate-page__folder-menu-item" disabled={!projectDir} onClick={() => handleOpenFolder(cacheFolderPath)} title={cacheFolderPath} variant="secondary">💾 缓存文件夹</Button>
+                    <Button className="project-translate-page__folder-menu-item" disabled={!projectDir} onClick={() => handleOpenFolder(projectDir)} title={projectDir} variant="secondary">{t('📂 项目文件夹')}</Button>
+                    <Button className="project-translate-page__folder-menu-item" disabled={!projectDir} onClick={() => handleOpenFolder(inputFolderPath)} title={inputFolderPath} variant="secondary">{t('📥 输入文件夹')}</Button>
+                    <Button className="project-translate-page__folder-menu-item" disabled={!projectDir} onClick={() => handleOpenFolder(outputFolderPath)} title={outputFolderPath} variant="secondary">{t('📤 输出文件夹')}</Button>
+                    <Button className="project-translate-page__folder-menu-item" disabled={!projectDir} onClick={() => handleOpenFolder(cacheFolderPath)} title={cacheFolderPath} variant="secondary">{t('💾 缓存文件夹')}</Button>
                   </div>
                 </div>
               ) : null}
@@ -825,9 +826,9 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
               <span className="ptv2-gauge__fraction-done">{translatedCount}</span>
               <span className="ptv2-gauge__fraction-sep">/</span>
               <span className="ptv2-gauge__fraction-total">{totalCount}</span>
-              <span className="ptv2-gauge__fraction-unit">句</span>
+              <span className="ptv2-gauge__fraction-unit">{t('句')}</span>
               <span className="ptv2-gauge__fraction-divider" aria-hidden="true" />
-              <span className="ptv2-gauge__fraction-remain">剩余 {remainingCount}</span>
+              <span className="ptv2-gauge__fraction-remain">{t('剩余 {0}', remainingCount)}</span>
             </div>
           </div>
 
@@ -849,7 +850,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
 
           <div className="ptv2-cockpit__action">
             <label className="ptv2-cockpit__field">
-              <span className="ptv2-cockpit__field-label">翻译模板</span>
+              <span className="ptv2-cockpit__field-label">{t('翻译模板')}</span>
               <CustomSelect
                 disabled={submitting || stopping || isCurrentProjectActive || translators.length === 0}
                 onChange={(event) => {
@@ -859,7 +860,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
                 }}
                 value={selectedTranslator}
               >
-                {translators.length === 0 ? <option value="">暂无可用模板</option> : null}
+                {translators.length === 0 ? <option value="">{t('暂无可用模板')}</option> : null}
                 {translators.map((item) => (
                   <option key={item.name} value={item.name}>{item.name} · {item.description}</option>
                 ))}
@@ -888,31 +889,31 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
         <div className="ptv2-cockpit__ribbon">
           <div className="ptv2-stat ptv2-stat--primary">
             <span className="ptv2-stat__value">{speedText}</span>
-            <span className="ptv2-stat__label">实时速度</span>
+            <span className="ptv2-stat__label">{t('实时速度')}</span>
           </div>
           <div className="ptv2-stat">
             <span className="ptv2-stat__value">{etaText}</span>
-            <span className="ptv2-stat__label">预计剩余</span>
+            <span className="ptv2-stat__label">{t('预计剩余')}</span>
           </div>
           <div className="ptv2-stat">
             <span className="ptv2-stat__value">{workersActive}<span className="ptv2-stat__value-sep">/</span>{workersConfigured}</span>
-            <span className="ptv2-stat__label">工作线程</span>
+            <span className="ptv2-stat__label">{t('工作线程')}</span>
           </div>
           <div className="ptv2-stat">
             <span className="ptv2-stat__value">{elapsedText}</span>
-            <span className="ptv2-stat__label">已用时长</span>
+            <span className="ptv2-stat__label">{t('已用时长')}</span>
           </div>
-          <div className="ptv2-stat ptv2-stat--backend" title={`当前后端：${backendDisplayText}`}>
+          <div className="ptv2-stat ptv2-stat--backend" title={t('当前后端：{0}', backendDisplayText)}>
             <span className="ptv2-stat__value">{backendDisplayText}</span>
-            <span className="ptv2-stat__label">当前后端</span>
+            <span className="ptv2-stat__label">{t('当前后端')}</span>
           </div>
         </div>
       </section>
 
-      {submitError ? <InlineFeedback tone="error" title="启动翻译失败" description={submitError} className="ptv2-alert inline-alert--floating" /> : null}
-      {runtimeError ? <InlineFeedback tone="error" title="运行时状态异常" description={runtimeError} className="ptv2-alert inline-alert--floating" /> : null}
+      {submitError ? <InlineFeedback tone="error" title={t('启动翻译失败')} description={submitError} className="ptv2-alert inline-alert--floating" /> : null}
+      {runtimeError ? <InlineFeedback tone="error" title={t('运行时状态异常')} description={runtimeError} className="ptv2-alert inline-alert--floating" /> : null}
       {currentJob?.status === 'failed' && currentJobError ? (
-        <InlineFeedback className="ptv2-alert inline-alert--floating" tone="error" title="任务失败" description={currentJobError} />
+        <InlineFeedback className="ptv2-alert inline-alert--floating" tone="error" title={t('任务失败')} description={currentJobError} />
       ) : null}
       {currentJob?.status === 'cancelled' && currentJobError && cancelledAlertJobId === currentJob.job_id ? (
         <InlineFeedback
@@ -928,14 +929,14 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
       {/* Main area: success stream (wide) + recent errors (narrower) */}
       <div className="ptv2-main">
         <div className="ptv2-main__success">
-          <Panel title="成功句流">
+          <Panel title={t('成功句流')}>
             {hasSelectedSuccessFileFilter ? (
               <div className="runtime-success-filter-hint" role="status">
                 <span className="runtime-success-filter-hint__text" title={selectedSuccessFiles.join('\n')}>
-                  已筛选文件：{selectedSuccessFileFilterSummary}
+                  {t('已筛选文件：{0}', selectedSuccessFileFilterSummary)}
                 </span>
                 <button className="runtime-success-filter-hint__clear" onClick={handleClearSuccessFileFilters} type="button">
-                  取消所有筛选
+                  {t('取消所有筛选')}
                 </button>
               </div>
             ) : null}
@@ -957,7 +958,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
                 ))}
               </div>
             ) : (
-              <EmptyState title="还没有成功句流" description="任务开始输出后，最近成功的句子会滚动显示在这里。" />
+              <EmptyState title={t('还没有成功句流')} description={t('任务开始输出后，最近成功的句子会滚动显示在这里。')} />
             )}
           </Panel>
         </div>
@@ -965,7 +966,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
         <div className="ptv2-main__side">
           <section className="panel ptv2-tabpanel">
             <header className="panel__header ptv2-tabpanel__header">
-              <div role="tablist" aria-label="辅助信息" className="ptv2-tabs">
+              <div role="tablist" aria-label={t('辅助信息')} className="ptv2-tabs">
                 <button
                   type="button"
                   role="tab"
@@ -973,7 +974,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
                   className={`ptv2-tab${rightTab === 'errors' ? ' ptv2-tab--active' : ''}`}
                   onClick={() => setRightTab('errors')}
                 >
-                  <span className="ptv2-tab__label">最近错误</span>
+                  <span className="ptv2-tab__label">{t('最近错误')}</span>
                   {recentErrors.length > 0 ? (
                     <span className="ptv2-tab__badge ptv2-tab__badge--danger">{recentErrors.length}</span>
                   ) : null}
@@ -985,9 +986,9 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
                   className={`ptv2-tab${rightTab === 'files' ? ' ptv2-tab--active' : ''}`}
                   onClick={() => setRightTab('files')}
                 >
-                  <span className="ptv2-tab__label">文件进度</span>
+                  <span className="ptv2-tab__label">{t('文件进度')}</span>
                   {unfinishedRuntimeFilesCount > 0 ? (
-                    <span className="ptv2-tab__badge" title="未完成的文件数量">{unfinishedRuntimeFilesCount}</span>
+                    <span className="ptv2-tab__badge" title={t('未完成的文件数量')}>{unfinishedRuntimeFilesCount}</span>
                   ) : null}
                 </button>
                 <button
@@ -997,7 +998,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
                   className={`ptv2-tab${rightTab === 'retransl' ? ' ptv2-tab--active' : ''}`}
                   onClick={() => setRightTab('retransl')}
                 >
-                  <span className="ptv2-tab__label">重翻词条</span>
+                  <span className="ptv2-tab__label">{t('重翻词条')}</span>
                   {retranslKeys.length > 0 ? (
                     <span className="ptv2-tab__badge">{retranslKeys.length}</span>
                   ) : null}
@@ -1014,7 +1015,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
                     ))}
                   </div>
                 ) : (
-                  <EmptyState title="最近没有错误" description="接口错误、解析错误会显示在这里。" />
+                  <EmptyState title={t('最近没有错误')} description={t('接口错误、解析错误会显示在这里。')} />
                 )
               ) : rightTab === 'files' ? (
                 prioritizedRuntimeFiles.length > 0 ? (
@@ -1029,7 +1030,7 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
                     ))}
                   </div>
                 ) : (
-                  <EmptyState title="暂无文件进度" description="启动翻译后，文件级进度会在这里展开。" />
+                  <EmptyState title={t('暂无文件进度')} description={t('启动翻译后，文件级进度会在这里展开。')} />
                 )
               ) : (
                 <div className="ptv2-retransl-pane">
@@ -1044,10 +1045,10 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
                       <span className="ptv2-retransl-auto__toggle-track" aria-hidden="true">
                         <span className="ptv2-retransl-auto__toggle-thumb" />
                       </span>
-                      <span className="ptv2-retransl-auto__toggle-label">自动持续重翻</span>
+                      <span className="ptv2-retransl-auto__toggle-label">{t('自动持续重翻')}</span>
                     </button>
                     <p className="ptv2-retransl-auto__hint">
-                      翻译结束后，自动启动翻译，直到连续3次待重翻的句子仍不减少。
+                      {t('翻译结束后，自动启动翻译，直到连续3次待重翻的句子仍不减少。')}
                     </p>
                   </div>
                   {retranslKeys.length > 0 ? (
@@ -1058,19 +1059,19 @@ export function ProjectTranslatePage({ ctx }: { ctx: ProjectPageContext }) {
                           key={`${idx}-${item.key}`}
                           role="button"
                           tabIndex={0}
-                          title="点击跳转到配置编辑-重翻关键字"
+                          title={t('点击跳转到配置编辑-重翻关键字')}
                           onClick={() => navigate(`/project/${projectId}/config?section=retranslKey`)}
                           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/project/${projectId}/config?section=retranslKey`); } }}
                         >
                           <span className="ptv2-retransl-list__index">{idx + 1}</span>
                           <span className="ptv2-retransl-list__text">{item.key}</span>
-                          <span className="ptv2-retransl-list__count">{item.count} 句</span>
+                          <span className="ptv2-retransl-list__count">{t('{0} 句', item.count)}</span>
                           <span className="ptv2-retransl-list__arrow">›</span>
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <EmptyState title="暂无重翻词条" description="在项目配置「重翻关键字」中添加后，启动翻译时命中的句子会被重新翻译。" />
+                    <EmptyState title={t('暂无重翻词条')} description={t('在项目配置「重翻关键字」中添加后，启动翻译时命中的句子会被重新翻译。')} />
                   )}
                 </div>
               )}

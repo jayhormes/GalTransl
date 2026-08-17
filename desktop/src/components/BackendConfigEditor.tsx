@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CustomSelect } from './CustomSelect';
 import { fetchOpenAIModels } from '../lib/api';
+import { t as tr } from '../lib/i18n';
 
 type TokenEntry = {
   token: string;
@@ -152,7 +153,7 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
         setOpenDropdownIdx(index);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '请求失败';
+      const msg = err instanceof Error ? err.message : tr('请求失败');
       setModelsState((prev) => ({
         ...prev,
         [index]: { loading: false, error: msg, models: prev[index]?.models ?? [] },
@@ -164,7 +165,7 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
     <>
       {/* Backend type selector */}
       <label className="field">
-        <span>后端类型</span>
+        <span>{tr('后端类型')}</span>
         <div className="backend-type-toggle">
           <label className="toggle-checkbox">
             <input
@@ -173,7 +174,7 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
               checked={hasOai}
               onChange={(e) => toggleBackendType('OpenAI-Compatible', e.target.checked)}
             />
-            <span>OpenAI 兼容接口</span>
+            <span>{tr('OpenAI 兼容接口')}</span>
           </label>
           <label className="toggle-checkbox">
             <input
@@ -182,7 +183,7 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
               checked={hasSakura}
               onChange={(e) => toggleBackendType('SakuraLLM', e.target.checked)}
             />
-            <span>Sakura 本地模型</span>
+            <span>{tr('Sakura 本地模型')}</span>
           </label>
         </div>
       </label>
@@ -190,22 +191,22 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
       {/* OpenAI-Compatible section */}
       {hasOai && (
         <>
-          <h3 className="config-section-title">OpenAI 兼容接口</h3>
+          <h3 className="config-section-title">{tr('OpenAI 兼容接口')}</h3>
 
           {/* Tokens list */}
           <div className="token-list">
             <div className="token-list__header">
-              <span className="token-list__title">API 令牌列表</span>
+              <span className="token-list__title">{tr('API 令牌列表')}</span>
               {!readOnly && (
                 <button type="button" className="token-list__add-btn" onClick={addToken}>
-                  + 添加令牌
+                  {tr('+ 添加令牌')}
                 </button>
               )}
             </div>
 
             {tokens.length === 0 && (
               <div className="token-list__empty">
-                暂无令牌，请点击「添加令牌」按钮添加。
+                {tr('暂无令牌，请点击「添加令牌」按钮添加。')}
               </div>
             )}
 
@@ -214,13 +215,13 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
               return (
               <div key={idx} className="token-entry">
                 <div className="token-entry__header">
-                  <span className="token-entry__index">令牌 #{idx + 1}</span>
+                  <span className="token-entry__index">{tr('令牌 #{0}', idx + 1)}</span>
                   {!readOnly && (
                     <button
                       type="button"
                       className="token-entry__remove-btn"
                       onClick={() => removeToken(idx)}
-                      title="删除此令牌"
+                      title={tr('删除此令牌')}
                     >
                       ✕
                     </button>
@@ -247,7 +248,7 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
                   />
                 </label>
                 <label className="field field--inline">
-                  <span>模型名称</span>
+                  <span>{tr('模型名称')}</span>
                   <div className="model-name-row">
                     <div
                       className={`model-name-combo${openDropdownIdx === idx ? ' model-name-combo--open' : ''}`}
@@ -269,7 +270,7 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
                           type="button"
                           className="model-name-combo__arrow"
                           onClick={() => setOpenDropdownIdx((cur) => (cur === idx ? null : idx))}
-                          aria-label="展开模型列表"
+                          aria-label={tr('展开模型列表')}
                           aria-expanded={openDropdownIdx === idx}
                           tabIndex={-1}
                         >
@@ -305,25 +306,25 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
                         className="model-name-row__fetch-btn"
                         onClick={() => handleFetchModels(idx)}
                         disabled={modelsState[idx]?.loading}
-                        title="通过当前 API Key 和 Base URL 获取模型列表"
+                        title={tr('通过当前 API Key 和 Base URL 获取模型列表')}
                       >
-                        {modelsState[idx]?.loading ? '获取中…' : '拉取模型列表'}
+                        {modelsState[idx]?.loading ? tr('获取中…') : tr('拉取模型列表')}
                       </button>
                     )}
                   </div>
                   {ms?.error && (
                     <span className="field__hint field__hint--error">
-                      获取失败：{ms.error}
+                      {tr('获取失败：{0}', ms.error)}
                     </span>
                   )}
                   {ms && !ms.error && ms.models.length > 0 && (
                     <span className="field__hint">
-                      已获取 {ms.models.length} 个模型，点击输入框右侧箭头可展开选择
+                      {tr('已获取 {0} 个模型，点击输入框右侧箭头可展开选择', ms.models.length)}
                     </span>
                   )}
                 </label>
                 <label className="field field--inline">
-                  <span>流式请求</span>
+                  <span>{tr('流式请求')}</span>
                   <CustomSelect
                     disabled={readOnly}
                     value={t.stream == null ? '' : String(t.stream)}
@@ -332,9 +333,9 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
                       else updateToken(idx, 'stream', e.target.value === 'true');
                     }}
                   >
-                    <option value="">默认</option>
-                    <option value="true">是</option>
-                    <option value="false">否</option>
+                    <option value="">{tr('默认')}</option>
+                    <option value="true">{tr('是')}</option>
+                    <option value="false">{tr('否')}</option>
                   </CustomSelect>
                 </label>
               </div>
@@ -343,30 +344,30 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
           </div>
 
           <label className="field">
-            <span>令牌策略</span>
+            <span>{tr('令牌策略')}</span>
             <CustomSelect
               disabled={readOnly}
               value={String(oaiConfig.tokenStrategy ?? 'random')}
               onChange={(e) => updateOai('tokenStrategy', e.target.value)}
             >
-              <option value="random">随机轮询</option>
-              <option value="fallback">优先降级</option>
+              <option value="random">{tr('随机轮询')}</option>
+              <option value="fallback">{tr('优先降级')}</option>
             </CustomSelect>
-            <span className="field__hint">random 随机轮询；fallback 优先第一个，出错时使用下一个</span>
+            <span className="field__hint">{tr('random 随机轮询；fallback 优先第一个，出错时使用下一个')}</span>
           </label>
           <label className="field">
-            <span>测试模型可用性</span>
+            <span>{tr('测试模型可用性')}</span>
             <CustomSelect
               disabled={readOnly}
               value={String(oaiConfig.checkAvailable ?? 'true')}
               onChange={(e) => updateOai('checkAvailable', e.target.value === 'true')}
             >
-              <option value="true">是</option>
-              <option value="false">否</option>
+              <option value="true">{tr('是')}</option>
+              <option value="false">{tr('否')}</option>
             </CustomSelect>
           </label>
           <label className="field">
-            <span>请求超时(秒)</span>
+            <span>{tr('请求超时(秒)')}</span>
             <input
               disabled={readOnly}
               type="number"
@@ -375,7 +376,7 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
             />
           </label>
           <label className="field">
-            <span>全局请求限速(RPM)</span>
+            <span>{tr('全局请求限速(RPM)')}</span>
             <input
               disabled={readOnly}
               type="number"
@@ -383,17 +384,17 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
               value={String(oaiConfig.globalRequestRPM ?? 0)}
               onChange={(e) => updateOai('globalRequestRPM', Number(e.target.value))}
             />
-            <span className="field__hint">0 表示不限制；该限制在多任务间全局共享</span>
+            <span className="field__hint">{tr('0 表示不限制；该限制在多任务间全局共享')}</span>
           </label>
           <label className="field">
-            <span>API错误等待</span>
+            <span>{tr('API错误等待')}</span>
             <input
               disabled={readOnly}
               type="text"
               value={String(oaiConfig.apiErrorWait ?? 'auto')}
               onChange={(e) => updateOai('apiErrorWait', e.target.value)}
             />
-            <span className="field__hint">auto 或 0-120秒</span>
+            <span className="field__hint">{tr('auto 或 0-120秒')}</span>
           </label>
         </>
       )}
@@ -401,41 +402,41 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
       {/* SakuraLLM section */}
       {hasSakura && (
         <>
-          <h3 className="config-section-title" style={{ marginTop: hasOai ? '24px' : undefined }}>Sakura 本地模型</h3>
+          <h3 className="config-section-title" style={{ marginTop: hasOai ? '24px' : undefined }}>{tr('Sakura 本地模型')}</h3>
           
           <div className="token-list">
             <div className="token-list__header">
-              <span className="token-list__title">端点列表</span>
+              <span className="token-list__title">{tr('端点列表')}</span>
               {!readOnly && (
                 <button type="button" className="token-list__add-btn" onClick={addSakuraEndpoint}>
-                  + 添加端点
+                  {tr('+ 添加端点')}
                 </button>
               )}
             </div>
 
             {sakuraEndpoints.length === 0 && (
               <div className="token-list__empty">
-                暂无端点，请点击「添加端点」按钮添加。
+                {tr('暂无端点，请点击「添加端点」按钮添加。')}
               </div>
             )}
 
             {sakuraEndpoints.map((ep, idx) => (
               <div key={idx} className="token-entry" style={{ marginBottom: '12px' }}>
                 <div className="token-entry__header">
-                  <span className="token-entry__index">端点 #{idx + 1}</span>
+                  <span className="token-entry__index">{tr('端点 #{0}', idx + 1)}</span>
                   {!readOnly && (
                     <button
                       type="button"
                       className="token-entry__remove-btn"
                       onClick={() => removeSakuraEndpoint(idx)}
-                      title="删除此端点"
+                      title={tr('删除此端点')}
                     >
                       ✕
                     </button>
                   )}
                 </div>
                 <label className="field field--inline">
-                  <span>端点地址</span>
+                  <span>{tr('端点地址')}</span>
                   <input
                     type="text"
                     disabled={readOnly}
@@ -455,14 +456,14 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
           </div>
 
           <label className="field" style={{ marginTop: '12px' }}>
-            <span>自定义模型名称</span>
+            <span>{tr('自定义模型名称')}</span>
             <input
               disabled={readOnly}
               type="text"
               value={String(sakuraConfig.rewriteModelName ?? '')}
               onChange={(e) => updateSakura('rewriteModelName', e.target.value)}
             />
-            <span className="field__hint">使用 ollama 时需修改此项</span>
+            <span className="field__hint">{tr('使用 ollama 时需修改此项')}</span>
           </label>
         </>
       )}

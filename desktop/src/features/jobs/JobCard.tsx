@@ -1,6 +1,7 @@
 import { StatusBadge } from '../../components/StatusBadge';
 import type { Job } from '../../lib/api';
 import { formatJobResult, formatTimestamp } from '../../lib/format';
+import { t } from '../../lib/i18n';
 
 type JobCardProgress = {
   currentFile?: string;
@@ -54,7 +55,7 @@ export function JobCard({ job, progress }: JobCardProps) {
       {progress ? (
         <div className="job-card__progress">
           <div className="job-card__progress-meta">
-            <strong>任务进度</strong>
+            <strong>{t('任务进度')}</strong>
             <span>{progress.translated}/{progress.total} · {progress.percent}%</span>
           </div>
           <div className="progress-bar progress-bar--small">
@@ -62,7 +63,7 @@ export function JobCard({ job, progress }: JobCardProps) {
           </div>
           {progress.currentFile ? (
             <div className="job-card__progress-file" title={progress.currentFile}>
-              当前文件：{progress.currentFile}
+              {t('当前文件：{0}', progress.currentFile)}
             </div>
           ) : null}
         </div>

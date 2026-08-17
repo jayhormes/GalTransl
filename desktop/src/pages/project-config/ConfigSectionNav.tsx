@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { t } from '../../lib/i18n';
 
 export type ConfigSectionKey = 'common' | 'backendSpecific' | 'plugin' | 'dictionary' | 'problemAnalyze' | 'retranslKey';
 
@@ -9,12 +10,12 @@ export interface ConfigSectionDef {
 }
 
 export const CONFIG_SECTIONS: ConfigSectionDef[] = [
-  { key: 'common', label: '通用设置', icon: '⚙️' },
-  { key: 'backendSpecific', label: '翻译后端', icon: '🤖' },
-  { key: 'plugin', label: '插件设置', icon: '🧩' },
-  { key: 'dictionary', label: '字典设置', icon: '📖' },
-  { key: 'problemAnalyze', label: '问题分析', icon: '🔍' },
-  { key: 'retranslKey', label: '重翻关键字', icon: '🔁' },
+  { key: 'common', label: t('通用设置'), icon: '⚙️' },
+  { key: 'backendSpecific', label: t('翻译后端'), icon: '🤖' },
+  { key: 'plugin', label: t('插件设置'), icon: '🧩' },
+  { key: 'dictionary', label: t('字典设置'), icon: '📖' },
+  { key: 'problemAnalyze', label: t('问题分析'), icon: '🔍' },
+  { key: 'retranslKey', label: t('重翻关键字'), icon: '🔁' },
 ];
 
 interface ConfigSectionNavProps {
@@ -59,7 +60,7 @@ export function ConfigSectionNav({
         disabled={saving || disabled}
       >
         <span>💾</span>
-        <span>{saving ? '保存中…' : '保存配置'}{dirty && !saving && <span style={{ color: '#e53e3e', marginLeft: 4 }}>●</span>}</span>
+        <span>{saving ? t('保存中…') : t('保存配置')}{dirty && !saving && <span style={{ color: '#e53e3e', marginLeft: 4 }}>●</span>}</span>
       </button>
       <div className="project-config-page__section-divider" />
       <button
@@ -68,7 +69,7 @@ export function ConfigSectionNav({
         onClick={onYamlToggle}
       >
         <span>📝</span>
-        <span>YAML源码</span>
+        <span>{t('YAML源码')}</span>
       </button>
     </aside>
   );

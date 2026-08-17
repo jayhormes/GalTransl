@@ -9,6 +9,7 @@ import {
   getCustomBackgroundPreference,
   getThemeModePreference,
 } from '../lib/api';
+import { t } from '../lib/i18n';
 import { Sidebar } from '../components/Sidebar';
 import { ConnectionProvider } from '../features/connection/ConnectionContext';
 import { HomePage, addProjectToHistory } from '../pages/HomePage';
@@ -58,7 +59,7 @@ function saveConfigFileName(projectDir: string, configFileName: string) {
 }
 
 function RouteLoadingFallback() {
-  return <div className="inline-feedback">页面加载中…</div>;
+  return <div className="inline-feedback">{t('页面加载中…')}</div>;
 }
 
 function loadOpenProjects(): string[] {

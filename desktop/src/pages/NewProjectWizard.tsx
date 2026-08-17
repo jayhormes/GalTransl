@@ -24,8 +24,9 @@ import {
   encodeProjectDir,
 } from '../lib/api';
 import { addProjectToHistory } from './HomePage';
+import { t } from '../lib/i18n';
 
-const STEPS = ['项目位置', '导入文件', '翻译后端', '常用设置', '提取人名'];
+const STEPS = [t('项目位置'), t('导入文件'), t('翻译后端'), t('常用设置'), t('提取人名')];
 const LAST_PARENT_DIR_KEY = 'galtransl-new-project-last-parent-dir';
 
 type NewProjectWizardProps = {
@@ -107,7 +108,7 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
       }
 
       if (pathsToImport.length === 0) {
-        setFeedback({ type: 'info', message: '已过滤重复文件，本次无新增导入。' });
+        setFeedback({ type: 'info', message: t('已过滤重复文件，本次无新增导入。') });
         return;
       }
 
@@ -118,11 +119,11 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
         setFeedback({
           type: 'success',
           message: filteredCount > 0
-            ? `已导入 ${pathsToImport.length} 个文件，已过滤 ${filteredCount} 个重复文件`
-            : `已导入 ${pathsToImport.length} 个文件`,
+            ? t('已导入 {0} 个文件，已过滤 {1} 个重复文件', pathsToImport.length, filteredCount)
+            : t('已导入 {0} 个文件', pathsToImport.length),
         });
       } catch (err) {
-        setFeedback({ type: 'error', message: `导入失败: ${err instanceof Error ? err.message : String(err)}` });
+        setFeedback({ type: 'error', message: t('导入失败: {0}', err instanceof Error ? err.message : String(err)) });
       }
     },
     [gtInputDir, importedFiles],
@@ -138,7 +139,7 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
       if (payload?.type !== 'drop') return;
       const paths = Array.isArray(payload.paths) ? payload.paths : [];
       if (paths.length === 0) {
-        setFeedback({ type: 'error', message: '未能读取拖拽文件路径，请改用“选择文件”导入。' });
+        setFeedback({ type: 'error', message: t('未能读取拖拽文件路径，请改用“选择文件”导入。') });
         return;
       }
       void importPathsToInput(paths);
@@ -175,7 +176,7 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
 
   const handleCreateProject = useCallback(async () => {
     if (!projectDir) {
-      setFeedback({ type: 'error', message: '请选择目录并输入项目名称' });
+      setFeedback({ type: 'error', message: t('请选择目录并输入项目名称') });
       return;
     }
     try {
@@ -187,9 +188,9 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
       await invoke('create_dir', { path: `${projectDir}${sep}transl_cache` });
       await invoke('write_text_file', { path: `${projectDir}${sep}config.yaml`, content: configYaml });
       setProjectCreated(true);
-      setFeedback({ type: 'success', message: '项目创建成功！' });
+      setFeedback({ type: 'success', message: t('项目创建成功！') });
     } catch (err) {
-      setFeedback({ type: 'error', message: `创建失败: ${err instanceof Error ? err.message : String(err)}` });
+      setFeedback({ type: 'error', message: t('创建失败: {0}', err instanceof Error ? err.message : String(err)) });
     }
   }, [projectDir]);
 
@@ -232,7 +233,7 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
 
       const droppedPaths = directPaths.length > 0 ? directPaths : parseDroppedUriList();
       if (droppedPaths.length === 0) {
-        setFeedback({ type: 'error', message: '未能读取拖拽文件路径，请改用“选择文件”导入。' });
+        setFeedback({ type: 'error', message: t('未能读取拖拽文件路径，请改用“选择文件”导入。') });
         return;
       }
       await importPathsToInput(droppedPaths);
@@ -253,7 +254,7 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
     try {
       await invoke('open_folder', { path: gtInputDir });
     } catch (err) {
-      setFeedback({ type: 'error', message: `打开输入文件夹失败: ${err instanceof Error ? err.message : String(err)}` });
+      setFeedback({ type: 'error', message: t('打开输入文件夹失败: {0}', err instanceof Error ? err.message : String(err)) });
     }
   }, [gtInputDir]);
 
@@ -340,9 +341,9 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
       setSelectedBackendProfile(projectDir, selectedBackend);
 
       setSettingsSaved(true);
-      setFeedback({ type: 'success', message: '设置已保存' });
+      setFeedback({ type: 'success', message: t('设置已保存') });
     } catch (err) {
-      setFeedback({ type: 'error', message: `保存失败: ${err instanceof Error ? err.message : String(err)}` });
+      setFeedback({ type: 'error', message: t('保存失败: {0}', err instanceof Error ? err.message : String(err)) });
     }
   }, [projectDir, workersPerProject, language, numPerRequest, dynamicNumPerRequest, dynamicNumPerRequestMin, dynamicNumPerRequestMax, selectedFilePlugin, selectedBackend, translationGuideline]);
 
@@ -353,7 +354,7 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
     // 空输入目录：不提交 dump-name 任务，直接给出友好提示
     if (importedFiles.length === 0) {
       setNameJobStatus('completed');
-      setNameJobMessage('gt_input 中没有文件，已跳过人名提取。可返回上一步导入文件，或稍后手动添加。');
+      setNameJobMessage(t('gt_input 中没有文件，已跳过人名提取。可返回上一步导入文件，或稍后手动添加。'));
       return;
     }
 
@@ -371,10 +372,10 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
             const status = await fetchJob(job.job_id);
             if (status.status === 'completed') {
               setNameJobStatus('completed');
-              setNameJobMessage(status.success ? '人名提取完成！' : `提取完成但有警告: ${status.error || ''}`);
+              setNameJobMessage(status.success ? t('人名提取完成！') : t('提取完成但有警告: {0}', status.error || ''));
             } else if (status.status === 'failed') {
               setNameJobStatus('failed');
-              setNameJobMessage(status.error || '提取失败');
+              setNameJobMessage(status.error || t('提取失败'));
             } else {
               setTimeout(poll, 2000);
             }
@@ -435,43 +436,43 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
 
   // ── Step 1 ──
   const renderStep1 = () => (
-    <Panel title="项目位置" description="选择项目文件夹的保存位置和项目名称，然后创建项目结构。">
+    <Panel title={t('项目位置')} description={t('选择项目文件夹的保存位置和项目名称，然后创建项目结构。')}>
       <div className="wizard-form-grid">
         <div className="field">
-          <span className="field__label">父目录</span>
+          <span className="field__label">{t('父目录')}</span>
           <div className="field__row">
             <input
               className="field__input"
               autoComplete="off"
               value={parentDir}
               onChange={(e) => { setParentDir(e.target.value); setProjectCreated(false); }}
-              placeholder="例如：E:\GalTransl\projects"
+              placeholder={t('例如：E:\\GalTransl\\projects')}
             />
             <Button className="field__browse-button" variant="secondary" onClick={() => void handleSelectParentDir()}>
-              浏览
+              {t('浏览')}
             </Button>
           </div>
-          <span className="field__hint">建议选择英文路径，避免空格与特殊字符。</span>
+          <span className="field__hint">{t('建议选择英文路径，避免空格与特殊字符。')}</span>
         </div>
         <div className="field">
-          <span className="field__label">项目名称</span>
+          <span className="field__label">{t('项目名称')}</span>
           <input
             className="field__input"
             autoComplete="off"
             value={projectName}
             onChange={(e) => { setProjectName(e.target.value); setProjectCreated(false); }}
-            placeholder="例如：MyProject"
+            placeholder={t('例如：MyProject')}
           />
         </div>
         <div className="wizard-path-preview">
-          <span className="wizard-path-preview__label">将创建目录</span>
-          <code className="wizard-path-preview__path">{projectDir || '请先填写父目录与项目名称'}</code>
-          <div className="wizard-path-preview__meta">包含 `gt_input` / `gt_output` / `transl_cache` 与 `config.yaml`</div>
+          <span className="wizard-path-preview__label">{t('将创建目录')}</span>
+          <code className="wizard-path-preview__path">{projectDir || t('请先填写父目录与项目名称')}</code>
+          <div className="wizard-path-preview__meta">{t('包含 `gt_input` / `gt_output` / `transl_cache` 与 `config.yaml`')}</div>
         </div>
       </div>
       <div className="wizard-actions">
         <Button disabled={projectCreated || !parentDir || !projectName} onClick={() => void handleCreateProject()}>
-          {projectCreated ? '已创建 ✓' : '创建项目'}
+          {projectCreated ? t('已创建 ✓') : t('创建项目')}
         </Button>
       </div>
     </Panel>
@@ -479,7 +480,7 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
 
   // ── Step 2 ──
   const renderStep2 = () => (
-    <Panel title="导入文件" description="将待翻译的文件导入到项目的 gt_input 目录中，也可以跳过此步骤稍后手动添加。">
+    <Panel title={t('导入文件')} description={t('将待翻译的文件导入到项目的 gt_input 目录中，也可以跳过此步骤稍后手动添加。')}>
       <div
         className="drop-zone"
         onDragOver={(e) => {
@@ -490,15 +491,15 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
         onDrop={(e) => void handleFileDrop(e)}
       >
         <div className="drop-zone__icon">📁</div>
-        <div className="drop-zone__text">拖放文件到此处导入</div>
+        <div className="drop-zone__text">{t('拖放文件到此处导入')}</div>
       </div>
       <div className="wizard-actions">
-        <Button variant="secondary" onClick={() => void handleFilePick()}>选择文件</Button>
-        <Button variant="secondary" onClick={() => void handleOpenInputFolder()} disabled={!gtInputDir}>打开输入文件夹</Button>
+        <Button variant="secondary" onClick={() => void handleFilePick()}>{t('选择文件')}</Button>
+        <Button variant="secondary" onClick={() => void handleOpenInputFolder()} disabled={!gtInputDir}>{t('打开输入文件夹')}</Button>
       </div>
       <div className="wizard-tip-card">
-        <strong>导入提示</strong>
-        <span>支持拖拽多个文件；若暂时跳过，可后续手动复制到 `gt_input` 目录。</span>
+        <strong>{t('导入提示')}</strong>
+        <span>{t('支持拖拽多个文件；若暂时跳过，可后续手动复制到 `gt_input` 目录。')}</span>
       </div>
       {importedFiles.length > 0 && (
         <ul className="wizard-file-list">
@@ -512,12 +513,12 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
 
   // ── Step 3 ──
   const renderStep3 = () => (
-    <Panel title="翻译后端" description="选择翻译后端配置，也可以跳过此步骤在配置编辑中设置。">
+    <Panel title={t('翻译后端')} description={t('选择翻译后端配置，也可以跳过此步骤在配置编辑中设置。')}>
       <div className="field">
-        <span className="field__label">后端配置</span>
+        <span className="field__label">{t('后端配置')}</span>
         <CustomSelect value={selectedBackend} onChange={(e) => setSelectedBackend(e.target.value)}>
-          <option value="__default__">跟随全局默认</option>
-          <option value="">不使用（使用项目自身配置）</option>
+          <option value="__default__">{t('跟随全局默认')}</option>
+          <option value="">{t('不使用（使用项目自身配置）')}</option>
           {backendProfileNames.map((name) => (
             <option key={name} value={name}>{name}</option>
           ))}
@@ -525,26 +526,26 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
         <span className="field__hint">
           {selectedBackend === '__default__'
             ? defaultBackendName
-              ? `当前默认配置为「${defaultBackendName}」，可在「翻译后端配置」页面修改`
-              : '尚未设置默认配置，请在「翻译后端配置」页面设置'
+              ? t('当前默认配置为「{0}」，可在「翻译后端配置」页面修改', defaultBackendName)
+              : t('尚未设置默认配置，请在「翻译后端配置」页面设置')
             : selectedBackend
-              ? `翻译时将使用全局配置「${selectedBackend}」覆盖项目后端设置`
-              : '将忽略全局配置，使用项目自身后端设置'}
+              ? t('翻译时将使用全局配置「{0}」覆盖项目后端设置', selectedBackend)
+              : t('将忽略全局配置，使用项目自身后端设置')}
         </span>
       </div>
       <div className="wizard-tip-card">
-        <strong>推荐策略</strong>
-        <span>如果没有翻译后端可以先去翻译后端配置设置中新建。</span>
+        <strong>{t('推荐策略')}</strong>
+        <span>{t('如果没有翻译后端可以先去翻译后端配置设置中新建。')}</span>
       </div>
     </Panel>
   );
 
   // ── Step 4 ──
   const renderStep4 = () => (
-    <Panel title="常用设置" description="设置项目的基本翻译参数。">
+    <Panel title={t('常用设置')} description={t('设置项目的基本翻译参数。')}>
       <div className="wizard-settings-grid">
       <div className="field wizard-settings-grid__full">
-        <span className="field__label">文件插件</span>
+        <span className="field__label">{t('文件插件')}</span>
         <CustomSelect value={selectedFilePlugin} onChange={(e) => setSelectedFilePlugin(e.target.value)}>
           {filePlugins.length > 0 ? (
             filePlugins.map((p) => (
@@ -554,10 +555,10 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
             <option value={selectedFilePlugin}>{selectedFilePlugin}</option>
           )}
         </CustomSelect>
-        <span className="field__hint">用于识别与解析源文件格式。</span>
+        <span className="field__hint">{t('用于识别与解析源文件格式。')}</span>
       </div>
       <div className="field">
-        <span className="field__label">并发文件数</span>
+        <span className="field__label">{t('并发文件数')}</span>
         <input
           className="field__input"
           type="number"
@@ -565,10 +566,10 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
           value={workersPerProject}
           onChange={(e) => setWorkersPerProject(Number(e.target.value))}
         />
-        <span className="field__hint">并发越高速度越快，但更吃资源。</span>
+        <span className="field__hint">{t('并发越高速度越快，但更吃资源。')}</span>
       </div>
       <div className="field">
-        <span className="field__label">单次翻译句数</span>
+        <span className="field__label">{t('单次翻译句数')}</span>
         <input
           className="field__input"
           type="number"
@@ -576,18 +577,18 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
           value={numPerRequest}
           onChange={(e) => setNumPerRequest(Number(e.target.value))}
         />
-        <span className="field__hint">建议 8~20，兼顾质量和成本。</span>
+        <span className="field__hint">{t('建议 8~20，兼顾质量和成本。')}</span>
       </div>
       <div className="field">
-        <span className="field__label">动态句数调整</span>
+        <span className="field__label">{t('动态句数调整')}</span>
         <CustomSelect value={String(dynamicNumPerRequest)} onChange={(e) => setDynamicNumPerRequest(e.target.value === 'true')}>
-          <option value="false">关闭</option>
-          <option value="true">开启</option>
+          <option value="false">{t('关闭')}</option>
+          <option value="true">{t('开启')}</option>
         </CustomSelect>
-        <span className="field__hint">根据解析错误自动降低句数，稳定后逐步提升。</span>
+        <span className="field__hint">{t('根据解析错误自动降低句数，稳定后逐步提升。')}</span>
       </div>
       <div className="field">
-        <span className="field__label">动态最小句数</span>
+        <span className="field__label">{t('动态最小句数')}</span>
         <input
           className="field__input"
           type="number"
@@ -597,7 +598,7 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
         />
       </div>
       <div className="field">
-        <span className="field__label">动态最大句数</span>
+        <span className="field__label">{t('动态最大句数')}</span>
         <input
           className="field__input"
           type="number"
@@ -607,23 +608,23 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
         />
       </div>
       <div className="field wizard-settings-grid__full">
-        <span className="field__label">目标语言</span>
+        <span className="field__label">{t('目标语言')}</span>
         <CustomSelect value={language} onChange={(e) => setLanguage(e.target.value)}>
-          <option value="zh-cn">简体中文</option>
-          <option value="zh-tw">繁体中文</option>
+          <option value="zh-cn">{t('简体中文')}</option>
+          <option value="zh-tw">{t('繁体中文')}</option>
           <option value="en">English</option>
           <option value="ja">日本語</option>
           <option value="ko">한국어</option>
         </CustomSelect>
       </div>
       <div className="field wizard-settings-grid__full">
-        <span className="field__label">翻译规范</span>
+        <span className="field__label">{t('翻译规范')}</span>
         <CustomSelect
           value={translationGuideline}
           onChange={(e) => setTranslationGuideline(e.target.value)}
         >
           {guidelines.length === 0 && translationGuideline === '' ? (
-            <option value="">（未找到翻译规范文件）</option>
+            <option value="">{t('（未找到翻译规范文件）')}</option>
           ) : null}
           {translationGuideline && !guidelines.includes(translationGuideline) ? (
             <option value={translationGuideline}>{translationGuideline}</option>
@@ -632,12 +633,12 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
             <option key={g} value={g}>{g}</option>
           ))}
         </CustomSelect>
-        <span className="field__hint">选择使用的翻译规范文件（位于 translation_guidelines 文件夹），高端模型日译中推荐"增强"规范</span>
+        <span className="field__hint">{t('选择使用的翻译规范文件（位于 translation_guidelines 文件夹），高端模型日译中推荐"增强"规范')}</span>
       </div>
       </div>
       <div className="wizard-actions">
         <Button disabled={settingsSaved} onClick={() => void handleSaveSettings()}>
-          {settingsSaved ? '已保存 ✓' : '保存设置'}
+          {settingsSaved ? t('已保存 ✓') : t('保存设置')}
         </Button>
       </div>
     </Panel>
@@ -645,25 +646,25 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
 
   // ── Step 5 ──
   const renderStep5 = () => (
-    <Panel title="提取人名" description="自动从项目文件中提取人名表。">
+    <Panel title={t('提取人名')} description={t('自动从项目文件中提取人名表。')}>
       {nameJobStatus === 'running' && (
         <div className="wizard-progress">
           <div className="wizard-progress__bar">
             <div className="wizard-progress__fill" />
           </div>
-          <div className="wizard-progress__text">正在提取人名...</div>
+          <div className="wizard-progress__text">{t('正在提取人名...')}</div>
         </div>
       )}
       {nameJobStatus === 'completed' && (
         <div className="wizard-message wizard-message--success">
           {nameJobMessage}
           <br />
-          <span className="wizard-message__hint">可在项目的「人名翻译」菜单中使用 AI 翻译人名。</span>
+          <span className="wizard-message__hint">{t('可在项目的「人名翻译」菜单中使用 AI 翻译人名。')}</span>
         </div>
       )}
       {nameJobStatus === 'failed' && (
         <div className="wizard-message wizard-message--error">
-          提取失败: {nameJobMessage}
+          {t('提取失败: {0}', nameJobMessage)}
         </div>
       )}
     </Panel>
@@ -684,14 +685,14 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
   return (
     <div className="wizard-page">
       <PageHeader
-        title="新建项目"
-        description="按照向导创建一个新的翻译项目。"
+        title={t('新建项目')}
+        description={t('按照向导创建一个新的翻译项目。')}
       />
       {renderStepIndicator()}
       <div className="wizard-content">
         <div className="wizard-step-summary">
           <div className="wizard-step-summary__top">
-            <span>第 {currentStep + 1} / {STEPS.length} 步</span>
+            <span>{t('第 {0} / {1} 步', currentStep + 1, STEPS.length)}</span>
             <strong>{STEPS[currentStep]}</strong>
           </div>
           <div className="wizard-step-summary__bar">
@@ -705,15 +706,15 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
       </div>
       <div className="wizard-nav">
         <Button variant="secondary" onClick={handlePrevStep} disabled={currentStep === 0}>
-          上一步
+          {t('上一步')}
         </Button>
         {currentStep < 4 ? (
           <Button onClick={handleNextStep} disabled={!canNext}>
-            下一步
+            {t('下一步')}
           </Button>
         ) : (
           <Button onClick={handleFinish}>
-            完成并打开项目
+            {t('完成并打开项目')}
           </Button>
         )}
       </div>

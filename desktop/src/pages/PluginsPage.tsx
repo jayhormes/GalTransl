@@ -6,6 +6,7 @@ import {
   type PluginInfo,
   fetchPlugins } from '../lib/api';
 import { normalizeError } from '../lib/errors';
+import { t } from '../lib/i18n';
 
 export function PluginsPage() {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
@@ -21,7 +22,7 @@ export function PluginsPage() {
         if (!cancelled) setPlugins(res);
       })
       .catch((err) => {
-        if (!cancelled) setError(normalizeError(err, '加载插件列表失败'));
+        if (!cancelled) setError(normalizeError(err, t('加载插件列表失败')));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -36,8 +37,8 @@ export function PluginsPage() {
   if (loading) {
     return (
       <div className="plugins-page">
-        <PageHeader className="plugins-page__header" title="插件管理" />
-        <LoadingState title="加载插件中…" description="正在读取当前可用的文件插件与文本插件。" />
+        <PageHeader className="plugins-page__header" title={t('插件管理')} />
+        <LoadingState title={t('加载插件中…')} description={t('正在读取当前可用的文件插件与文本插件。')} />
       </div>
     );
   }
@@ -45,15 +46,15 @@ export function PluginsPage() {
   if (error) {
     return (
       <div className="plugins-page">
-        <PageHeader className="plugins-page__header" title="插件管理" />
-        <ErrorState title="加载插件列表失败" description={error} />
+        <PageHeader className="plugins-page__header" title={t('插件管理')} />
+        <ErrorState title={t('加载插件列表失败')} description={error} />
       </div>
     );
   }
 
   return (
     <div className="plugins-page">
-      <PageHeader className="plugins-page__header" title="插件管理" description={`查看和管理翻译插件，共 ${plugins.length} 个插件。`} />
+      <PageHeader className="plugins-page__header" title={t('插件管理')} description={t('查看和管理翻译插件，共 {0} 个插件。', plugins.length)} />
 
       <div className="plugins-page__content">
         <div className="plugin-tabs">
@@ -61,47 +62,47 @@ export function PluginsPage() {
             className={`plugin-tab ${typeFilter === '' ? 'plugin-tab--active' : ''}`}
             onClick={() => setTypeFilter('')}
           >
-            全部 ({plugins.length})
+            {t('全部 ({0})', plugins.length)}
           </button>
           <button
             className={`plugin-tab ${typeFilter === 'file' ? 'plugin-tab--active' : ''}`}
             onClick={() => setTypeFilter('file')}
           >
-            文件插件 ({filePlugins.length})
+            {t('文件插件 ({0})', filePlugins.length)}
           </button>
           <button
             className={`plugin-tab ${typeFilter === 'text' ? 'plugin-tab--active' : ''}`}
             onClick={() => setTypeFilter('text')}
           >
-            文本插件 ({textPlugins.length})
+            {t('文本插件 ({0})', textPlugins.length)}
           </button>
         </div>
 
         <div className="plugin-list">
           {filteredPlugins.length === 0 ? (
             <EmptyState
-              title={typeFilter ? '当前筛选下没有插件' : '暂无插件'}
-              description={typeFilter ? '试试切换到其他插件类型，或检查后端插件目录。' : '后端暂未返回任何插件信息。'}
+              title={typeFilter ? t('当前筛选下没有插件') : t('暂无插件')}
+              description={typeFilter ? t('试试切换到其他插件类型，或检查后端插件目录。') : t('后端暂未返回任何插件信息。')}
             />
           ) : filteredPlugins.map((plugin) => (
             <div key={plugin.name} className="plugin-card">
               <div className="plugin-card__header">
-                <span className="plugin-card__name">{plugin.display_name}</span>
+                <span className="plugin-card__name">{t(plugin.display_name)}</span>
                 <span className="plugin-card__version">v{plugin.version}</span>
                 <span className={`plugin-card__type plugin-card__type--${plugin.type}`}>
-                  {plugin.type === 'file' ? '文件' : '文本'}
+                  {plugin.type === 'file' ? t('文件') : t('文本')}
                 </span>
               </div>
               <div className="plugin-card__meta">
-                {plugin.author && <span>作者: {plugin.author}</span>}
-                <span>模块: {plugin.module}</span>
+                {plugin.author && <span>{t('作者: {0}', plugin.author)}</span>}
+                <span>{t('模块: {0}', plugin.module)}</span>
               </div>
               {plugin.description && (
-                <p className="plugin-card__desc">{plugin.description}</p>
+                <p className="plugin-card__desc">{t(plugin.description)}</p>
               )}
               {Object.keys(plugin.settings).length > 0 && (
                 <div className="plugin-card__settings">
-                  <h4>设置项</h4>
+                  <h4>{t('设置项')}</h4>
                   {Object.entries(plugin.settings).map(([key, value]) => (
                     <div key={key} className="plugin-setting-item">
                       <span className="plugin-setting-item__key">{key}:</span>

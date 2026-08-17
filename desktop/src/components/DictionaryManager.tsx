@@ -5,6 +5,7 @@ import { Button } from './Button';
 import { Panel } from './Panel';
 import { EmptyState, ErrorState, InlineFeedback, LoadingState } from './page-state';
 import type { DictFileContent, DictionaryCategory } from '../lib/api';
+import { t } from '../lib/i18n';
 
 type DictTab = DictionaryCategory;
 type DictRowType = 'normal' | 'conditional' | 'situation' | 'gpt' | 'comment' | 'blank';
@@ -110,22 +111,22 @@ function rowsToText(rows: DictRow[]): string {
 
 /** Column labels by tab & row type for the card's header pills */
 function getTypeLabel(type: DictRowType, tab: DictTab): string {
-  if (type === 'comment') return '注释';
-  if (type === 'blank') return '空行';
+  if (type === 'comment') return t('注释');
+  if (type === 'blank') return t('空行');
   if (type === 'gpt') return 'GPT';
-  if (type === 'normal') return '普通';
-  if (type === 'conditional') return '条件';
-  if (type === 'situation') return '场景';
+  if (type === 'normal') return t('普通');
+  if (type === 'conditional') return t('条件');
+  if (type === 'situation') return t('场景');
   return type;
 }
 
 /** Field labels for each row type */
 function getFieldLabels(type: DictRowType, _tab: DictTab): string[] {
-  if (type === 'gpt') return ['原文', '译文', '解释(可空)'];
-  if (type === 'normal') return ['搜索', '替换', '备注'];
-  if (type === 'conditional') return ['目标', '条件', '搜索', '替换', '备注'];
-  if (type === 'situation') return ['场景', '搜索', '替换'];
-  if (type === 'comment') return ['内容'];
+  if (type === 'gpt') return [t('原文'), t('译文'), t('解释(可空)')];
+  if (type === 'normal') return [t('搜索'), t('替换'), t('备注')];
+  if (type === 'conditional') return [t('目标'), t('条件'), t('搜索'), t('替换'), t('备注')];
+  if (type === 'situation') return [t('场景'), t('搜索'), t('替换')];
+  if (type === 'comment') return [t('内容')];
   return [];
 }
 
@@ -153,7 +154,7 @@ function DictEntryGroupCard({
           <span className={`dict-card__pill dict-card__pill--${group.type}`}>
             {getTypeLabel(group.type, tab)}
           </span>
-          <span className="dict-card__pill dict-card__pill--index">{group.items.length}条</span>
+          <span className="dict-card__pill dict-card__pill--index">{t('{0}条', group.items.length)}</span>
         </div>
       </div>
 
@@ -161,7 +162,7 @@ function DictEntryGroupCard({
         <div className="dict-card__table-head">
           <div className="dict-card__head-cell dict-card__head-cell--index">ID</div>
           {labels.map((label, ci) => (
-            <div key={ci} className="dict-card__head-cell">{label || `列${ci + 1}`}</div>
+            <div key={ci} className="dict-card__head-cell">{label || t('列{0}', ci + 1)}</div>
           ))}
         </div>
 
@@ -174,7 +175,7 @@ function DictEntryGroupCard({
                   className="dict-card__input"
                   value={row.values[ci] ?? ''}
                   onChange={(e) => onCellChange(rowIndex, ci, e.target.value)}
-                  placeholder={label || `列${ci + 1}`}
+                  placeholder={label || t('列{0}', ci + 1)}
                 />
               </div>
             ))}
@@ -182,7 +183,7 @@ function DictEntryGroupCard({
               type="button"
               className="dict-card__row-delete"
               onClick={() => onDelete(rowIndex)}
-              title="删除此条"
+              title={t('删除此条')}
             >
               ✕
             </button>
@@ -194,7 +195,7 @@ function DictEntryGroupCard({
             type="button"
             className="dict-card__add-row-btn"
             onClick={() => onAddRow(group.type, group.items[group.items.length - 1]?.rowIndex ?? -1)}
-            title="新增同类型条目"
+            title={t('新增同类型条目')}
           >
             +
           </button>
@@ -317,7 +318,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
   const handleRevealFile = async (file: string) => {
     const filePath = data?.dict_contents?.[file]?.path;
     if (!filePath) {
-      setLocalError(`无法定位字典文件「${stripProjectDirMarker(file)}」`);
+      setLocalError(t('无法定位字典文件「{0}」', stripProjectDirMarker(file)));
       setInfo(null);
       return;
     }
@@ -327,7 +328,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
     try {
       await invoke('reveal_file', { path: filePath });
     } catch (e) {
-      setLocalError(e instanceof Error ? e.message : `在文件管理器中浏览失败: ${String(e)}`);
+      setLocalError(e instanceof Error ? e.message : t('在文件管理器中浏览失败: {0}', String(e)));
     }
   };
 
@@ -339,7 +340,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
     try {
       await onGenerateGptDict();
     } catch (e) {
-      setLocalError(e instanceof Error ? e.message : '启动 AI 生成 GPT 字典任务失败');
+      setLocalError(e instanceof Error ? e.message : t('启动 AI 生成 GPT 字典任务失败'));
     } finally {
       setGeneratingGptDict(false);
     }
@@ -374,7 +375,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
   }, [selectedFile, selectedContent, dirty, draftText]);
 
   const handleSelectFile = (file: string) => {
-    if (dirty && !confirm('当前文件有未保存改动，切换会丢失改动，是否继续？')) {
+    if (dirty && !confirm(t('当前文件有未保存改动，切换会丢失改动，是否继续？'))) {
       return;
     }
     setSelectedFile(file);
@@ -386,7 +387,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
   };
 
   const handleTabChange = (tab: DictTab) => {
-    if (dirty && !confirm('当前文件有未保存改动，切换分类会丢失改动，是否继续？')) {
+    if (dirty && !confirm(t('当前文件有未保存改动，切换分类会丢失改动，是否继续？'))) {
       return;
     }
     setActiveTab(tab);
@@ -465,7 +466,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
           return !src || !dst;
         });
       if (invalidRow) {
-        setLocalError(`GPT字典第 ${invalidRow.index + 1} 行的原文和译文不能为空`);
+        setLocalError(t('GPT字典第 {0} 行的原文和译文不能为空', invalidRow.index + 1));
         setInfo(null);
         return;
       }
@@ -476,10 +477,10 @@ export function DictionaryManager(props: DictionaryManagerProps) {
     try {
       await onSaveFile(selectedFile, draftText);
       setDirty(false);
-      setInfo('已保存');
+      setInfo(t('已保存'));
       await onReload();
     } catch (e) {
-      setLocalError(e instanceof Error ? e.message : '保存失败');
+      setLocalError(e instanceof Error ? e.message : t('保存失败'));
     } finally {
       setSaving(false);
     }
@@ -488,7 +489,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
   const handleCreate = async () => {
     const raw = newFilename.trim();
     if (!raw) {
-      setLocalError('文件名不能为空');
+      setLocalError(t('文件名不能为空'));
       return;
     }
     const name = /\.txt$/i.test(raw) ? raw : `${raw}.txt`;
@@ -500,9 +501,9 @@ export function DictionaryManager(props: DictionaryManagerProps) {
       setNewFilename('');
       setSelectedFile(createdFileKey);
       await onReload();
-      setInfo('已创建字典文件');
+      setInfo(t('已创建字典文件'));
     } catch (e) {
-      setLocalError(e instanceof Error ? e.message : '创建失败');
+      setLocalError(e instanceof Error ? e.message : t('创建失败'));
     } finally {
       setCreating(false);
     }
@@ -510,7 +511,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
 
   const handleDelete = async () => {
     if (!selectedFile) return;
-    if (!confirm(`确定删除字典文件「${stripProjectDirMarker(selectedFile)}」？`)) return;
+    if (!confirm(t('确定删除字典文件「{0}」？', stripProjectDirMarker(selectedFile)))) return;
     setDeleting(true);
     setLocalError(null);
     setInfo(null);
@@ -518,9 +519,9 @@ export function DictionaryManager(props: DictionaryManagerProps) {
       await onDeleteFile(selectedFile);
       setDirty(false);
       await onReload();
-      setInfo('已删除字典文件');
+      setInfo(t('已删除字典文件'));
     } catch (e) {
-      setLocalError(e instanceof Error ? e.message : '删除失败');
+      setLocalError(e instanceof Error ? e.message : t('删除失败'));
     } finally {
       setDeleting(false);
     }
@@ -530,7 +531,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
     return (
       <div className="project-dictionary-page">
         <div className="project-dictionary-page__header"><h1>{title}</h1></div>
-        <LoadingState title="加载字典中…" description="正在读取当前字典目录与文件内容。" />
+        <LoadingState title={t('加载字典中…')} description={t('正在读取当前字典目录与文件内容。')} />
       </div>
     );
   }
@@ -539,7 +540,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
     return (
       <div className="project-dictionary-page">
         <div className="project-dictionary-page__header"><h1>{title}</h1></div>
-        <ErrorState title="加载字典失败" description={error} />
+        <ErrorState title={t('加载字典失败')} description={error} />
       </div>
     );
   }
@@ -551,8 +552,8 @@ export function DictionaryManager(props: DictionaryManagerProps) {
         <p>{description}</p>
       </div>
 
-      {localError && <InlineFeedback tone="error" title="操作失败" description={localError} />}
-      {info && <InlineFeedback className="inline-alert--floating" tone="success" title="操作成功" description={info} />}
+      {localError && <InlineFeedback tone="error" title={t('操作失败')} description={localError} />}
+      {info && <InlineFeedback className="inline-alert--floating" tone="success" title={t('操作成功')} description={info} />}
 
       <div className="project-dictionary-page__content">
         <div className="dict-tabs">
@@ -563,7 +564,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
               type="button"
               onClick={() => handleTabChange(tab)}
             >
-              {tab === 'pre' ? '译前字典' : tab === 'gpt' ? 'GPT字典' : '译后字典'}
+              {tab === 'pre' ? t('译前字典') : tab === 'gpt' ? t('GPT字典') : t('译后字典')}
               <span className="dict-tab__count">{getFilesByTab(data, tab).length}</span>
             </button>
           ))}
@@ -573,7 +574,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
               onClick={() => void handleGenerateGptDict()}
               disabled={generatingGptDict}
             >
-              {generatingGptDict ? '启动中…' : 'AI生成GPT字典'}
+              {generatingGptDict ? t('启动中…') : t('AI生成GPT字典')}
             </Button>
           ) : null}
         </div>
@@ -581,14 +582,14 @@ export function DictionaryManager(props: DictionaryManagerProps) {
         <div className="dict-layout">
           <aside className="dict-layout__sidebar">
             <div className="dict-layout__sidebar-header">
-              <h3>字典文件</h3>
+              <h3>{t('字典文件')}</h3>
               <button
                 type="button"
                 className={`icon-btn icon-btn--refresh${refreshing ? ' icon-btn--spinning' : ''}`}
                 onClick={() => void handleReload()}
                 disabled={refreshing}
-                title="刷新字典文件列表"
-                aria-label="刷新字典文件列表"
+                title={t('刷新字典文件列表')}
+                aria-label={t('刷新字典文件列表')}
               >
                 <svg viewBox="0 0 16 16" width="15" height="15" fill="none">
                   <path d="M13.5 8a5.5 5.5 0 11-1.4-3.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -599,11 +600,11 @@ export function DictionaryManager(props: DictionaryManagerProps) {
             <div className="dict-create-file">
               <input
                 type="text"
-                placeholder="新文件名，如 custom_pre.txt"
+                placeholder={t('新文件名，如 custom_pre.txt')}
                 value={newFilename}
                 onChange={(e) => setNewFilename(e.target.value)}
               />
-              <Button onClick={() => void handleCreate()} disabled={creating}>新建</Button>
+              <Button onClick={() => void handleCreate()} disabled={creating}>{t('新建')}</Button>
             </div>
             <div className="dict-file-list">
               {activeFiles.map((file) => {
@@ -621,12 +622,12 @@ export function DictionaryManager(props: DictionaryManagerProps) {
                     }}
                   >
                     <span className="dict-file-item__name">{stripProjectDirMarker(file)}</span>
-                    {content && <span className="dict-file-item__count">{content.count}条</span>}
+                    {content && <span className="dict-file-item__count">{t('{0}条', content.count)}</span>}
                   </button>
                 );
               })}
               {activeFiles.length === 0 && (
-                <EmptyState title="当前分类无字典文件" description="请先创建一个字典文件。" />
+                <EmptyState title={t('当前分类无字典文件')} description={t('请先创建一个字典文件。')} />
               )}
             </div>
           </aside>
@@ -635,21 +636,21 @@ export function DictionaryManager(props: DictionaryManagerProps) {
             {selectedFile ? (
               <Panel
                 title={stripProjectDirMarker(selectedFile)}
-                description={`${selectedContent?.count ?? 0} 条有效条目 · ${selectedContent?.path ?? ''}`}
+                description={t('{0} 条有效条目 · {1}', selectedContent?.count ?? 0, selectedContent?.path ?? '')}
                 actions={(
                   <div className="dict-panel-actions">
                     <Button variant="secondary" onClick={() => setMode(mode === 'card' ? 'text' : 'card')}>
-                      {mode === 'card' ? '切换纯文本' : '切换卡片'}
+                      {mode === 'card' ? t('切换纯文本') : t('切换卡片')}
                     </Button>
-                    <Button variant="secondary" onClick={() => void handleDelete()} disabled={deleting}>删除文件</Button>
-                    <Button onClick={() => void handleSave()} disabled={saving || !dirty}>保存</Button>
+                    <Button variant="secondary" onClick={() => void handleDelete()} disabled={deleting}>{t('删除文件')}</Button>
+                    <Button onClick={() => void handleSave()} disabled={saving || !dirty}>{t('保存')}</Button>
                   </div>
                 )}
               >
                 <div className="dict-toolbar">
                   <input
                     type="text"
-                    placeholder="搜索字典条目…"
+                    placeholder={t('搜索字典条目…')}
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     className="dict-search"
@@ -657,15 +658,15 @@ export function DictionaryManager(props: DictionaryManagerProps) {
                   {mode === 'card' && (
                     activeTab === 'gpt' ? (
                       <Button variant="secondary" onClick={() => addRow('gpt')}>
-                        + 新增条目
+                        {t('+ 新增条目')}
                       </Button>
                     ) : (
                       <>
                         <Button variant="secondary" onClick={() => addRow('normal')}>
-                          + 普通条目
+                          {t('+ 普通条目')}
                         </Button>
                         <Button variant="secondary" onClick={() => addRow('conditional')}>
-                          + 条件条目
+                          {t('+ 条件条目')}
                         </Button>
                       </>
                     )
@@ -699,15 +700,15 @@ export function DictionaryManager(props: DictionaryManagerProps) {
                       ))}
                       {groupedRows.length === 0 && (
                         <EmptyState
-                          title={searchTerm.trim() ? '无匹配条目' : '字典为空'}
-                          description={searchTerm.trim() ? '尝试更换搜索关键词或新增条目。' : '点击下方按钮添加第一条字典条目。'}
+                          title={searchTerm.trim() ? t('无匹配条目') : t('字典为空')}
+                          description={searchTerm.trim() ? t('尝试更换搜索关键词或新增条目。') : t('点击下方按钮添加第一条字典条目。')}
                           action={(
                             activeTab === 'gpt' ? (
-                              <Button variant="secondary" onClick={() => addRow('gpt')}>+ 新增条目</Button>
+                              <Button variant="secondary" onClick={() => addRow('gpt')}>{t('+ 新增条目')}</Button>
                             ) : (
                               <div className="dict-empty-actions">
-                                <Button variant="secondary" onClick={() => addRow('normal')}>+ 普通条目</Button>
-                                <Button variant="secondary" onClick={() => addRow('conditional')}>+ 条件条目</Button>
+                                <Button variant="secondary" onClick={() => addRow('normal')}>{t('+ 普通条目')}</Button>
+                                <Button variant="secondary" onClick={() => addRow('conditional')}>{t('+ 条件条目')}</Button>
                               </div>
                             )
                           )}
@@ -718,7 +719,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
                 )}
               </Panel>
             ) : (
-              <EmptyState title="选择一个字典文件" description="从左侧选择字典文件开始编辑。" />
+              <EmptyState title={t('选择一个字典文件')} description={t('从左侧选择字典文件开始编辑。')} />
             )}
           </div>
         </div>
@@ -740,7 +741,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
             }}
           >
             <span className="cache-context-menu__icon" aria-hidden="true">📂</span>
-            <span className="cache-context-menu__label">在文件管理器中浏览</span>
+            <span className="cache-context-menu__label">{t('在文件管理器中浏览')}</span>
           </button>
         </div>,
         document.body,

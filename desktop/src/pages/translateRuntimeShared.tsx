@@ -8,6 +8,7 @@ import type {
   ProjectRuntimeSuccessEntry,
   RuntimeJob,
 } from '../lib/api';
+import { t } from '../lib/i18n';
 
 export function RuntimeErrorRow({ entry }: { entry: ProjectRuntimeErrorEntry }) {
   const [copied, setCopied] = useState(false);
@@ -56,7 +57,7 @@ export function RuntimeErrorRow({ entry }: { entry: ProjectRuntimeErrorEntry }) 
       <div className="runtime-event__header">
         <div className="runtime-event__badges">
           <span className="runtime-event__pill runtime-event__pill--danger">{kindLabel}</span>
-          {(entry.retry_count ?? 0) > 0 ? <span className="runtime-event__pill">重试 {entry.retry_count}</span> : null}
+          {(entry.retry_count ?? 0) > 0 ? <span className="runtime-event__pill">{t('重试 {0}', entry.retry_count ?? 0)}</span> : null}
         </div>
         <div className="runtime-event__header-right">
           <div className="runtime-event__error-time-action">
@@ -66,8 +67,8 @@ export function RuntimeErrorRow({ entry }: { entry: ProjectRuntimeErrorEntry }) 
               className={`icon-btn runtime-event__copy-btn runtime-event__time-copy${copied ? ' runtime-event__copy-btn--copied' : ''}`}
               onClick={() => void handleCopyMessage()}
               disabled={!messageText}
-              title={!messageText ? '无可复制内容' : (copied ? '已复制' : '复制错误信息')}
-              aria-label={!messageText ? '无可复制内容' : '复制错误信息'}
+              title={!messageText ? t('无可复制内容') : (copied ? t('已复制') : t('复制错误信息'))}
+              aria-label={!messageText ? t('无可复制内容') : t('复制错误信息')}
             >
               {copied ? (
                 <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
@@ -88,7 +89,7 @@ export function RuntimeErrorRow({ entry }: { entry: ProjectRuntimeErrorEntry }) 
         className="runtime-event__message"
         title={isMessageTruncated && messageText ? messageText : undefined}
       >
-        {entry.message || '未提供错误详情。'}
+        {entry.message || t('未提供错误详情。')}
       </p>
       <dl className="runtime-event__meta">
         {entry.kind !== 'api' && (
@@ -99,7 +100,7 @@ export function RuntimeErrorRow({ entry }: { entry: ProjectRuntimeErrorEntry }) 
         <div className="runtime-event__meta-model">
           <dd>{modelLabel || '—'}</dd>
         </div>
-        {(entry.sleep_seconds ?? 0) > 0 ? <span className="runtime-event__pill">退避 {Number(entry.sleep_seconds).toFixed(3)}s</span> : null}
+        {(entry.sleep_seconds ?? 0) > 0 ? <span className="runtime-event__pill">{t('退避 {0}s', Number(entry.sleep_seconds).toFixed(3))}</span> : null}
       </dl>
     </article>
   );
@@ -124,7 +125,7 @@ export function RuntimeSuccessRow({
         : resolveSpeakerName(rawSpeakerLabel, nameDict))
     : rawSpeakerLabel;
   const speakerStyleVal = rawSpeakerLabel ? speakerStyle(rawSpeakerLabel) : undefined;
-  const entryFilename = entry.filename || '未命名文件';
+  const entryFilename = entry.filename || t('未命名文件');
   const filterFilename = entry.filename;
   const translatorLabel = compactModelLabel(entry.trans_by);
 
@@ -139,11 +140,11 @@ export function RuntimeSuccessRow({
           >
             {filterFilename ? (
               <button
-                aria-label="筛选句流"
+                aria-label={t('筛选句流')}
                 aria-pressed={isSuccessFileFilterActive}
                 className="runtime-event__file-name-btn"
                 onClick={() => onToggleSuccessFileFilter(filterFilename)}
-                title="筛选句流"
+                title={t('筛选句流')}
                 type="button"
               >
                 {entryFilename}
@@ -193,23 +194,23 @@ export function FileProgressRow({
           <span className="file-progress-row__name-wrap">
             <span className="file-progress-row__name">{file.filename}</span>
             <button
-              aria-label="筛选句流"
+              aria-label={t('筛选句流')}
               aria-pressed={isSuccessFileFilterActive}
               className={`file-progress-row__filter-toggle${isSuccessFileFilterActive ? ' file-progress-row__filter-toggle--active' : ''}`}
               onClick={() => onToggleSuccessFileFilter(file.filename)}
-              title="筛选句流"
+              title={t('筛选句流')}
               type="button"
             >
               <FilterFunnelIcon className="file-progress-row__filter-icon" />
-              <span className="file-progress-row__filter-tooltip">筛选句流</span>
+              <span className="file-progress-row__filter-tooltip">{t('筛选句流')}</span>
               {isSuccessFileFilterActive ? <span className="file-progress-row__filter-check">✓</span> : null}
             </button>
           </span>
-          <span className="file-progress-row__state">{isComplete ? '已完成' : percent > 0 ? '处理中' : '排队中'}</span>
+          <span className="file-progress-row__state">{isComplete ? t('已完成') : percent > 0 ? t('处理中') : t('排队中')}</span>
         </div>
         <span className="file-progress-row__count">
           {file.translated}/{file.total}
-          {hasFailed ? <span className="file-progress-row__failed"> · {file.failed}失败</span> : null}
+          {hasFailed ? <span className="file-progress-row__failed"> · {t('{0}失败', file.failed)}</span> : null}
         </span>
       </div>
       <div className="progress-bar progress-bar--small">
@@ -244,24 +245,24 @@ export function toRuntimeJob(job: Job): RuntimeJob {
 export function getStatusLabel(status?: RuntimeJob['status']) {
   switch (status) {
     case 'running':
-      return '翻译中';
+      return t('翻译中');
     case 'pending':
-      return '等待中';
+      return t('等待中');
     case 'completed':
-      return '已完成';
+      return t('已完成');
     case 'failed':
-      return '失败';
+      return t('失败');
     case 'cancelled':
-      return '已取消';
+      return t('已取消');
     default:
-      return '空闲';
+      return t('空闲');
   }
 }
 
 export function getErrorKindLabel(kind: string): string {
   const normalized = (kind || '').trim().toLowerCase();
-  if (normalized === 'parse') return '解析';
-  if (normalized === 'api') return '后端';
+  if (normalized === 'parse') return t('解析');
+  if (normalized === 'api') return t('后端');
   return kind || 'error';
 }
 
@@ -329,22 +330,22 @@ export function formatTime(isoString: string): string {
 }
 
 export function formatSpeed(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '0 行/分';
-  return `${value.toFixed(value >= 10 ? 0 : 1)} 行/分`;
+  if (!Number.isFinite(value) || value <= 0) return t('0 行/分');
+  return t('{0} 行/分', value.toFixed(value >= 10 ? 0 : 1));
 }
 
 export function formatEta(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '—';
-  if (seconds < 60) return `${Math.round(seconds)} 秒`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)} 分`;
+  if (seconds < 60) return t('{0} 秒', Math.round(seconds));
+  if (seconds < 3600) return t('{0} 分', Math.round(seconds / 60));
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.round((seconds % 3600) / 60);
-  return `${hours} 时 ${minutes} 分`;
+  return t('{0} 时 {1} 分', hours, minutes);
 }
 
 export function formatElapsedTime(job: RuntimeJob | null, nowMs: number): string {
   if (!job?.started_at) {
-    return job?.status === 'pending' ? '等待开始' : '—';
+    return job?.status === 'pending' ? t('等待开始') : '—';
   }
 
   const startMs = Date.parse(job.started_at);
@@ -354,16 +355,16 @@ export function formatElapsedTime(job: RuntimeJob | null, nowMs: number): string
   const safeEndMs = Number.isNaN(endMs) ? nowMs : endMs;
   const elapsedSeconds = Math.max(0, Math.floor((safeEndMs - startMs) / 1000));
 
-  if (elapsedSeconds < 60) return `${elapsedSeconds} 秒`;
+  if (elapsedSeconds < 60) return t('{0} 秒', elapsedSeconds);
   if (elapsedSeconds < 3600) {
     const minutes = Math.floor(elapsedSeconds / 60);
     const seconds = elapsedSeconds % 60;
-    return `${minutes} 分 ${seconds} 秒`;
+    return t('{0} 分 {1} 秒', minutes, seconds);
   }
 
   const hours = Math.floor(elapsedSeconds / 3600);
   const minutes = Math.floor((elapsedSeconds % 3600) / 60);
-  return `${hours} 时 ${minutes} 分`;
+  return t('{0} 时 {1} 分', hours, minutes);
 }
 
 export function clampPercent(value: number): number {

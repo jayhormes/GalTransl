@@ -34,6 +34,7 @@ import {
   setThemeModePreference,
 } from '../lib/api';
 import { normalizeError } from '../lib/errors';
+import { t, getLanguage, setLanguage, UI_LANGS, type UILang } from '../lib/i18n';
 
 const PROJECT_HOMEPAGE = 'https://github.com/GalTransl/GalTransl';
 const PROJECT_AUTHOR = 'xd2333';
@@ -54,7 +55,7 @@ function PluginListSection() {
         if (!cancelled) setPlugins(res);
       })
       .catch((err) => {
-        if (!cancelled) setError(normalizeError(err, '加载插件列表失败'));
+        if (!cancelled) setError(normalizeError(err, t('加载插件列表失败')));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -70,15 +71,15 @@ function PluginListSection() {
     <section className="panel">
       <header className="panel__header">
         <div>
-          <h2>插件清单</h2>
-          <p>查看当前可用的翻译插件。</p>
+          <h2>{t('插件清单')}</h2>
+          <p>{t('查看当前可用的翻译插件。')}</p>
         </div>
       </header>
 
       {loading ? (
-        <LoadingState title="加载插件中…" description="正在读取当前可用的文件插件与文本插件。" />
+        <LoadingState title={t('加载插件中…')} description={t('正在读取当前可用的文件插件与文本插件。')} />
       ) : error ? (
-        <ErrorState title="加载插件列表失败" description={error} />
+        <ErrorState title={t('加载插件列表失败')} description={error} />
       ) : (
         <>
           <div className="plugin-tabs">
@@ -86,27 +87,27 @@ function PluginListSection() {
               className={`plugin-tab ${typeFilter === '' ? 'plugin-tab--active' : ''}`}
               onClick={() => setTypeFilter('')}
             >
-              全部 ({plugins.length})
+              {t('全部 ({0})', plugins.length)}
             </button>
             <button
               className={`plugin-tab ${typeFilter === 'file' ? 'plugin-tab--active' : ''}`}
               onClick={() => setTypeFilter('file')}
             >
-              文件插件 ({filePlugins.length})
+              {t('文件插件 ({0})', filePlugins.length)}
             </button>
             <button
               className={`plugin-tab ${typeFilter === 'text' ? 'plugin-tab--active' : ''}`}
               onClick={() => setTypeFilter('text')}
             >
-              文本插件 ({textPlugins.length})
+              {t('文本插件 ({0})', textPlugins.length)}
             </button>
           </div>
 
           <div className="plugin-list">
             {filteredPlugins.length === 0 ? (
               <EmptyState
-                title={typeFilter ? '当前筛选下没有插件' : '暂无插件'}
-                description={typeFilter ? '试试切换到其他插件类型，或检查后端插件目录。' : '后端暂未返回任何插件信息。'}
+                title={typeFilter ? t('当前筛选下没有插件') : t('暂无插件')}
+                description={typeFilter ? t('试试切换到其他插件类型，或检查后端插件目录。') : t('后端暂未返回任何插件信息。')}
               />
             ) : filteredPlugins.map((plugin) => (
               <div key={plugin.name} className="plugin-card">
@@ -114,19 +115,19 @@ function PluginListSection() {
                   <span className="plugin-card__name">{plugin.display_name}</span>
                   <span className="plugin-card__version">v{plugin.version}</span>
                   <span className={`plugin-card__type plugin-card__type--${plugin.type}`}>
-                    {plugin.type === 'file' ? '文件' : '文本'}
+                    {plugin.type === 'file' ? t('文件') : t('文本')}
                   </span>
                 </div>
                 <div className="plugin-card__meta">
-                  {plugin.author && <span>作者: {plugin.author}</span>}
-                  <span>模块: {plugin.module}</span>
+                  {plugin.author && <span>{t('作者: {0}', plugin.author)}</span>}
+                  <span>{t('模块: {0}', plugin.module)}</span>
                 </div>
                 {plugin.description && (
                   <p className="plugin-card__desc">{plugin.description}</p>
                 )}
                 {Object.keys(plugin.settings).length > 0 && (
                   <div className="plugin-card__settings">
-                    <h4>设置项</h4>
+                    <h4>{t('设置项')}</h4>
                     {Object.entries(plugin.settings).map(([key, value]) => (
                       <div key={key} className="plugin-setting-item">
                         <span className="plugin-setting-item__key">{key}:</span>
@@ -206,7 +207,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         if (!cancelled) {
-          setVersionCheckError(normalizeError(error, '检查更新失败'));
+          setVersionCheckError(normalizeError(error, t('检查更新失败')));
         }
       })
       .finally(() => {
@@ -256,7 +257,7 @@ export function SettingsPage() {
       });
       setCustomBackgroundOpacityInput(String(next.opacity));
     } catch (err) {
-      setCustomBackgroundError(normalizeError(err, '保存背景设置失败'));
+      setCustomBackgroundError(normalizeError(err, t('保存背景设置失败')));
     }
   }, []);
 
@@ -271,7 +272,7 @@ export function SettingsPage() {
       });
       setCustomBackgroundSurfaceOpacityInput(String(next.surfaceOpacity));
     } catch (err) {
-      setCustomBackgroundError(normalizeError(err, '保存背景设置失败'));
+      setCustomBackgroundError(normalizeError(err, t('保存背景设置失败')));
     }
   }, []);
 
@@ -282,7 +283,7 @@ export function SettingsPage() {
       return;
     }
     if (!file.type.startsWith('image/')) {
-      setCustomBackgroundError('请选择图片文件。');
+      setCustomBackgroundError(t('请选择图片文件。'));
       return;
     }
 
@@ -302,11 +303,11 @@ export function SettingsPage() {
       setCustomBackgroundOpacityInput(String(next.opacity));
       setCustomBackgroundSurfaceOpacityInput(String(next.surfaceOpacity));
     } catch (err) {
-      const message = normalizeError(err, '保存背景失败');
+      const message = normalizeError(err, t('保存背景失败'));
       // 典型原因：localStorage 配额溢出。提醒用户换更小的图。
       const isQuota = err instanceof DOMException && (err.name === 'QuotaExceededError' || err.code === 22);
       setCustomBackgroundError(
-        isQuota ? '图片过大，浏览器本地存储空间不足。请选择更小或更低分辨率的图片。' : message,
+        isQuota ? t('图片过大，浏览器本地存储空间不足。请选择更小或更低分辨率的图片。') : message,
       );
     } finally {
       setCustomBackgroundBusy(false);
@@ -328,19 +329,19 @@ export function SettingsPage() {
 
   return (
     <div className="settings-page">
-      <PageHeader className="settings-page__header" title="设置" description="管理应用配置和后端连接。" />
+      <PageHeader className="settings-page__header" title={t('设置')} description={t('管理应用配置和后端连接。')} />
 
       <div className="settings-page__content">
         <section className="panel">
           <header className="panel__header">
             <div>
-              <h2>外观</h2>
-              <p>设置界面主题风格，以及半透明的全局自定义背景。</p>
+              <h2>{t('外观')}</h2>
+              <p>{t('设置界面主题风格，以及半透明的全局自定义背景。')}</p>
             </div>
           </header>
 
           <label className="settings-number-row">
-            <span className="settings-number-row__label">主题模式</span>
+            <span className="settings-number-row__label">{t('主题模式')}</span>
             <div className="settings-number-row__control">
               <CustomSelect
                 value={themeMode}
@@ -348,15 +349,33 @@ export function SettingsPage() {
                   applyThemeMode(event.target.value as ThemeMode);
                 }}
               >
-                <option value="light">浅色</option>
-                <option value="dark">深色</option>
-                <option value="system">跟随系统</option>
+                <option value="light">{t('浅色')}</option>
+                <option value="dark">{t('深色')}</option>
+                <option value="system">{t('跟随系统')}</option>
+              </CustomSelect>
+            </div>
+          </label>
+
+          <label className="settings-number-row">
+            <span className="settings-number-row__label">{t('界面语言')}</span>
+            <div className="settings-number-row__control">
+              <CustomSelect
+                value={getLanguage()}
+                onChange={(event) => {
+                  setLanguage(event.target.value as UILang);
+                }}
+              >
+                {UI_LANGS.map((lang) => (
+                  <option key={lang.value} value={lang.value}>
+                    {lang.label}
+                  </option>
+                ))}
               </CustomSelect>
             </div>
           </label>
 
           <label className="settings-toggle-row">
-            <span className="settings-toggle-row__label">隐藏服务端控制台</span>
+            <span className="settings-toggle-row__label">{t('隐藏服务端控制台')}</span>
             <div className="settings-toggle-row__control">
               <input
                 type="checkbox"
@@ -369,7 +388,7 @@ export function SettingsPage() {
           </label>
 
           <label className="settings-number-row">
-            <span className="settings-number-row__label">自定义背景</span>
+            <span className="settings-number-row__label">{t('自定义背景')}</span>
            <div className="settings-number-row__control settings-background-control">
               <input
                 ref={customBackgroundInputRef}
@@ -380,9 +399,9 @@ export function SettingsPage() {
               />
               <span
                 className={`settings-background-control__filename${customBackgroundImageName ? '' : ' settings-background-control__filename--empty'}`}
-                title={customBackgroundImageName || '尚未选择图片'}
+                title={customBackgroundImageName || t('尚未选择图片')}
               >
-                {customBackgroundImageName || '尚未选择图片'}
+                {customBackgroundImageName || t('尚未选择图片')}
               </span>
               <span className="settings-background-control__actions">
                 <button
@@ -391,16 +410,16 @@ export function SettingsPage() {
                   onClick={triggerCustomBackgroundPicker}
                   disabled={customBackgroundBusy}
                 >
-                  {customBackgroundBusy ? '处理中…' : customBackgroundImageDataUrl ? '更换图片' : '选择图片'}
+                  {customBackgroundBusy ? t('处理中…') : customBackgroundImageDataUrl ? t('更换图片') : t('选择图片')}
                 </button>
                 <button
                   type="button"
                   className="settings-background-control__clear"
                   onClick={clearCustomBackground}
                   disabled={!customBackgroundImageDataUrl || customBackgroundBusy}
-                  aria-label="清除自定义背景"
+                  aria-label={t('清除自定义背景')}
                 >
-                  清除
+                  {t('清除')}
                 </button>
               </span>
             </div>
@@ -413,7 +432,7 @@ export function SettingsPage() {
           )}
 
           <label className="settings-number-row">
-            <span className="settings-number-row__label">背景透明度</span>
+            <span className="settings-number-row__label">{t('背景透明度')}</span>
             <div className="settings-number-row__control settings-opacity-control">
               <input
                 type="range"
@@ -446,7 +465,7 @@ export function SettingsPage() {
           </label>
 
           <label className="settings-number-row">
-            <span className="settings-number-row__label">容器不透明度</span>
+            <span className="settings-number-row__label">{t('容器不透明度')}</span>
             <div className="settings-number-row__control settings-opacity-control">
               <input
                 type="range"
@@ -479,7 +498,7 @@ export function SettingsPage() {
           </label>
 
           <label className="settings-number-row">
-            <span className="settings-number-row__label">缓存与问题字号</span>
+            <span className="settings-number-row__label">{t('缓存与问题字号')}</span>
             <div className="settings-number-row__control settings-opacity-control">
               <input
                 type="range"
@@ -512,17 +531,17 @@ export function SettingsPage() {
           </label>
 
           <div className="settings-toggle-row__desc">
-            {customBackgroundImageDataUrl ? '已启用自定义背景。' : '未设置自定义背景。'}
-            主题、背景和容器透底设置会即时生效，并在下次打开应用时保持。
-            自动拉起服务端时会按“隐藏服务端控制台”选项决定是否显示命令行窗口。
+            {customBackgroundImageDataUrl ? t('已启用自定义背景。') : t('未设置自定义背景。')}
+            {t('主题、背景和容器透底设置会即时生效，并在下次打开应用时保持。')}
+            {t('自动拉起服务端时会按“隐藏服务端控制台”选项决定是否显示命令行窗口。')}
           </div>
         </section>
 
         <section className="panel">
           <header className="panel__header">
             <div>
-              <h2>提示词</h2>
-              <p>管理各翻译模板的默认提示词，可分别编辑并一键重置为内置值。</p>
+              <h2>{t('提示词')}</h2>
+              <p>{t('管理各翻译模板的默认提示词，可分别编辑并一键重置为内置值。')}</p>
             </div>
           </header>
           <div className="settings-action-row">
@@ -533,7 +552,7 @@ export function SettingsPage() {
                 navigate('/settings/prompt-templates');
               }}
             >
-              修改默认提示词
+              {t('修改默认提示词')}
             </button>
           </div>
         </section>
@@ -541,14 +560,14 @@ export function SettingsPage() {
         <section className="panel">
           <header className="panel__header">
             <div>
-              <h2>关于</h2>
-              <p>查看项目基础信息与版本更新状态。</p>
+              <h2>{t('关于')}</h2>
+              <p>{t('查看项目基础信息与版本更新状态。')}</p>
             </div>
           </header>
 
           <div className="settings-about-list">
             <div className="settings-about-list__row">
-              <span className="settings-about-list__label">项目主页</span>
+              <span className="settings-about-list__label">{t('项目主页')}</span>
               <a
                 className="settings-about-list__value settings-about-list__value--link"
                 href={PROJECT_HOMEPAGE}
@@ -560,44 +579,44 @@ export function SettingsPage() {
             </div>
 
             <div className="settings-about-list__row">
-              <span className="settings-about-list__label">当前版本</span>
+              <span className="settings-about-list__label">{t('当前版本')}</span>
               <span className="settings-about-list__value">{coreVersion ? `v${coreVersion}` : '—'}</span>
             </div>
 
             <div className="settings-about-list__row">
-              <span className="settings-about-list__label">更新状态</span>
+              <span className="settings-about-list__label">{t('更新状态')}</span>
               <span className="settings-about-list__value">
                 {checkingVersion
-                  ? '检查中…'
+                  ? t('检查中…')
                   : updateAvailable && latestVersion
-                    ? `发现新版本 v${latestVersion}`
-                    : '已是最新版本'}
+                    ? t('发现新版本 v{0}', latestVersion)
+                    : t('已是最新版本')}
               </span>
             </div>
 
             {updateAvailable && latestVersion ? (
               <div className="settings-about-list__row">
-                <span className="settings-about-list__label">更新下载</span>
+                <span className="settings-about-list__label">{t('更新下载')}</span>
                 <a
                   className="settings-about-list__value settings-about-list__value--link"
                   href={PROJECT_HOMEPAGE + '/releases/latest'}
                   target="_blank"
                   rel="noreferrer noopener"
                 >
-                  前往最新发布页
+                  {t('前往最新发布页')}
                 </a>
               </div>
             ) : null}
 
             <div className="settings-about-list__row">
-              <span className="settings-about-list__label">作者</span>
+              <span className="settings-about-list__label">{t('作者')}</span>
               <span className="settings-about-list__value">{PROJECT_AUTHOR}</span>
             </div>
           </div>
 
           {versionCheckError ? (
             <div className="settings-toggle-row__desc">
-              更新检查失败：{versionCheckError}
+              {t('更新检查失败：{0}', versionCheckError)}
             </div>
           ) : null}
         </section>
@@ -605,13 +624,13 @@ export function SettingsPage() {
         <section className="panel">
           <header className="panel__header">
             <div>
-              <h2>首页记忆保留</h2>
-              <p>控制首页历史项目与翻译任务列表保留条数。</p>
+              <h2>{t('首页记忆保留')}</h2>
+              <p>{t('控制首页历史项目与翻译任务列表保留条数。')}</p>
             </div>
           </header>
 
           <label className="settings-number-row">
-            <span className="settings-number-row__label">历史项目保留条数</span>
+            <span className="settings-number-row__label">{t('历史项目保留条数')}</span>
             <div className="settings-number-row__control">
               <input
                 type="number"
@@ -634,7 +653,7 @@ export function SettingsPage() {
           </label>
 
           <label className="settings-number-row">
-            <span className="settings-number-row__label">翻译任务保留条数</span>
+            <span className="settings-number-row__label">{t('翻译任务保留条数')}</span>
             <div className="settings-number-row__control">
               <input
                 type="number"
@@ -657,7 +676,7 @@ export function SettingsPage() {
           </label>
 
           <div className="settings-toggle-row__desc">
-            取值范围 {HOME_LIST_LIMIT_MIN}-{HOME_LIST_LIMIT_MAX}。超出范围会自动修正。
+            {t('取值范围 {0}-{1}。超出范围会自动修正。', HOME_LIST_LIMIT_MIN, HOME_LIST_LIMIT_MAX)}
           </div>
         </section>
 
@@ -691,7 +710,7 @@ async function compressImageToDataUrl(file: File): Promise<string> {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const image = new Image();
       image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error('无法读取图片文件。'));
+      image.onerror = () => reject(new Error(t('无法读取图片文件。')));
       image.src = objectUrl;
     });
 
@@ -704,7 +723,7 @@ async function compressImageToDataUrl(file: File): Promise<string> {
     canvas.height = targetHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      throw new Error('当前环境不支持 canvas 压缩。');
+      throw new Error(t('当前环境不支持 canvas 压缩。'));
     }
     ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
 

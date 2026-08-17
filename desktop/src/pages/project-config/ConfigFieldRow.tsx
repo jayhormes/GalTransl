@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { CustomSelect } from '../../components/CustomSelect';
+import { t } from '../../lib/i18n';
 
 export type FieldValueType = 'number' | 'text' | 'select' | 'textarea' | 'list';
 
@@ -52,7 +53,7 @@ export function ConfigFieldRow({ field, value, onChange, onListChange, pathPrefi
         id={fieldId}
         rows={field.rows ?? 4}
         value={Array.isArray(value) ? value.join('\n') : (value == null ? '' : String(value))}
-        placeholder={field.placeholder || '每行一个条目'}
+        placeholder={field.placeholder || t('每行一个条目')}
         onChange={(e) => {
           if (onListChange) {
             const lines = e.target.value.split('\n').filter((l: string) => l.trim());

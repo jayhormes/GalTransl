@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { t } from './i18n';
 
 const DEFAULT_BACKEND_URL = 'http://127.0.0.1:12333';
 let runtimeBackendBaseUrl: string | null = null;
@@ -1398,12 +1399,12 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(`${baseUrl}${path}`, init);
   } catch {
-    throw new ApiError(`无法连接到后端：${baseUrl}`, 0);
+    throw new ApiError(t('无法连接到后端：{0}', baseUrl), 0);
   }
 
   const data = (await response.json().catch(() => ({}))) as T & ErrorResponse;
   if (!response.ok) {
-    throw new ApiError(data.error || `请求失败：${response.status}`, response.status);
+    throw new ApiError(data.error || t('请求失败：{0}', response.status), response.status);
   }
 
   return data;

@@ -2,6 +2,7 @@ import { Button } from '../../components/Button';
 import { Panel } from '../../components/Panel';
 import { StatusBadge } from '../../components/StatusBadge';
 import type { ConnectionPhase } from '../../lib/api';
+import { t } from '../../lib/i18n';
 
 type ConnectionStatusCardProps = {
   backendUrl: string;
@@ -22,11 +23,11 @@ export function ConnectionStatusCard({
 }: ConnectionStatusCardProps) {
   return (
     <Panel
-      title="后端连接"
-      description="检查本机 Python 服务是否可用，并展示当前可读取到的翻译模板数量。"
+      title={t('后端连接')}
+      description={t('检查本机 Python 服务是否可用，并展示当前可读取到的翻译模板数量。')}
       actions={
         <Button disabled={isRefreshing} onClick={onRefresh} variant="secondary">
-          {isRefreshing ? '刷新中…' : '重新连接'}
+          {isRefreshing ? t('刷新中…') : t('重新连接')}
         </Button>
       }
     >
@@ -39,12 +40,12 @@ export function ConnectionStatusCard({
 
       <dl className="meta-grid">
         <div>
-          <dt>翻译模板数</dt>
+          <dt>{t('翻译模板数')}</dt>
           <dd>{translatorCount}</dd>
         </div>
         <div>
-          <dt>轮询频率</dt>
-          <dd>每 2 秒</dd>
+          <dt>{t('轮询频率')}</dt>
+          <dd>{t('每 2 秒')}</dd>
         </div>
       </dl>
     </Panel>
@@ -54,10 +55,10 @@ export function ConnectionStatusCard({
 function getPhaseLabel(phase: ConnectionPhase) {
   switch (phase) {
     case 'online':
-      return '已连接';
+      return t('已连接');
     case 'offline':
-      return '离线';
+      return t('离线');
     default:
-      return '连接中';
+      return t('连接中');
   }
 }
