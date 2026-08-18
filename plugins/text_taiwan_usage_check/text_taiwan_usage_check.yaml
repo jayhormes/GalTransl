@@ -1,0 +1,26 @@
+Core:
+  Name: 台灣用語檢查
+  Type: text
+  Module: text_taiwan_usage_check
+
+Documentation:
+  Author: jay
+  Version: 1.0
+  Description: 檢查譯文是否含大陸用語，命中時寫入 problem 欄位警示（類型「台灣用語」），可在桌面版問題清單檢視。
+
+Settings:
+  # 額外詞條：每行一條「大陸用語→建議用語」，只寫詞不寫→也可以（純偵測不給建議）
+  # 會與內建詞表合併，同詞覆蓋內建
+  # 注意：留空時必須保持 []，寫成沒有值的「extra_words:」會讓插件載入失敗
+  # 範例： extra_words: [瘮人→發毛/陰森, 水平→水準, 瘆人]
+  extra_words: []
+
+  # 白名單，兩種用途（每行一項）：
+  #   填檢查詞（如 質量）→ 該詞整個不檢查
+  #   填包含檢查詞的正常詞（如 困擾 之於檢查詞 困）→ 出現該詞時不誤報
+  # 範例： whitelist: [質量, 困擾, 困惑, 困難]
+  whitelist: []
+
+  # 外部詞表檔案（可選）：每行「大陸用語<TAB>台灣用語」，# 開頭為註解行
+  # 相對路徑以本插件目錄為基準，也可填絕對路徑
+  wordlist_file: ""

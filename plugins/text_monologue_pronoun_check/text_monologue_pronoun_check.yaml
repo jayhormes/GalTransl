@@ -1,0 +1,25 @@
+Core:
+  Name: 獨白超譯人稱檢查
+  Type: text
+  Module: text_monologue_pronoun_check
+
+Documentation:
+  Author: jay
+  Version: 1.0
+  Description: 獨白（無 speaker）句中，若日文原文沒有對應人稱代名詞（私/あなた/彼/彼女…），譯文卻出現「我/你/妳/他/她」，寫入 problem 欄位警示（類型「獨白超譯人稱」）。是內建「独白男他」的強化版：比對原文證據詞，且涵蓋五種人稱。
+
+Settings:
+  # 要檢查的人稱字，從 [我, 你, 妳, 他, 她] 中挑選
+  # 「我」在獨白最容易誤報（中文獨白常需補出主語），太吵可拿掉
+  check_chars: [我, 你, 妳, 他, 她]
+
+  # 是否連有 speaker 的對話句也檢查（預設只查獨白）
+  also_check_dialogue: false
+
+  # 追加原文證據詞（dict 格式，key 為人稱字）：原文含證據詞就不報
+  # 例如作品裡女主自稱「うち」時： extra_evidence: {我: [うち]}
+  extra_evidence: {}
+
+  # 追加譯文排除詞（dict 格式）：譯文中該詞內的人稱字不算數
+  # 例如： extra_excludes: {他: [他媽], 我: [卿卿我我]}
+  extra_excludes: {}

@@ -1,0 +1,22 @@
+Core:
+  Name: 同文異譯檢查
+  Type: text
+  Module: text_same_src_diff_dst_check
+
+Documentation:
+  Author: jay
+  Version: 1.0
+  Description: 找出「相同日文原文在不同檔案/位置被翻成不同譯文」的句子。啟動時先掃描 transl_cache 建立已知衝突組，翻譯（或重跑）過程中把衝突句寫入 problem 欄位（類型「同文異譯」），結束後在專案目錄輸出「同文異譯報告.txt」列出各組譯法、次數與出處檔案。
+
+Settings:
+  # 相同原文但說話者不同時，視為不同組（不互相比較）
+  with_speaker: true
+
+  # 原文（去頭尾空白後）短於此字數不檢查，避免「うん」「……」之類洗版
+  min_src_len: 3
+
+  # 不檢查的原文清單（完全比對），範例： ignore_srcs: [ふふっ]
+  ignore_srcs: []
+
+  # 翻譯結束後在專案目錄輸出 同文異譯報告.txt（人看）與 .json（下輪標記用）
+  write_report: true

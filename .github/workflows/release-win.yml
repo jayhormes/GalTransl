@@ -1,0 +1,35 @@
+name: Build Windows Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [custom]
+    paths:
+      - '.github/workflows/release-win.yml'
+      - 'GalTransl/__init__.py'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build release
+        run: python build_release.py
+
+      - name: Upload release zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: GalTransl_win_release
+          path: release/*.zip
+          if-no-files-found: error
