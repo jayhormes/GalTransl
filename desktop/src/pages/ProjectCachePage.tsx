@@ -33,7 +33,10 @@ import { t } from '../lib/i18n';
 
 /** 兼容读取缓存字段：优先新key，回退旧key */
 function src(e: CacheEntry): string { return e.post_src || e.post_jp || ''; }
-function dst(e: CacheEntry): string { return e.pre_dst || e.pre_zh || ''; }
+/** 有效译文：校对版优先（与后端重建输出时的取值一致），回退初译 */
+function dst(e: CacheEntry): string { return e.proofread_dst || e.proofread_zh || e.pre_dst || e.pre_zh || ''; }
+/** 折叠态编辑的写入目标：已有校对版时改校对版，否则改初译（避免改了 pre_dst 却被校对版覆盖） */
+function dstEditField(e: CacheEntry): keyof CacheEntry { return (e.proofread_dst || e.proofread_zh) ? 'proofread_dst' : 'pre_dst'; }
 function escapeControlChars(text: string): string {
   return text.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
 }
@@ -151,7 +154,7 @@ function CacheEntryCard({
                 <input
                   className="cache-card__input cache-card__input--zh"
                   value={escapeControlChars(dst(entry))}
-                  onChange={(e) => onEntryChange(entry.index, 'pre_dst', unescapeControlChars(e.target.value))}
+                  onChange={(e) => onEntryChange(entry.index, dstEditField(entry), unescapeControlChars(e.target.value))}
                   placeholder={t('译文')}
                   title={escapeControlChars(dst(entry))}
                 />
@@ -282,6 +285,13 @@ function SearchResultCard({
         <div className="search-result-card__line">
           <span className="search-result-card__label">{t('译文')}</span>
           <span className="search-result-card__text search-result-card__text--dst" title={escapeControlChars(result.pre_dst)}><HighlightText text={escapeControlChars(result.pre_dst)} query={query} /></span>
+        </div>
+      )}
+      {/* 有问题时显示实际输出预览（问题是对译后处理文本检查的，可能与可编辑译文不同） */}
+      {result.problem && result.post_dst_preview && result.post_dst_preview !== result.pre_dst && (
+        <div className="search-result-card__line">
+          <span className="search-result-card__label">{t('输出')}</span>
+          <span className="search-result-card__text search-result-card__text--dst" title={escapeControlChars(result.post_dst_preview)}><HighlightText text={escapeControlChars(result.post_dst_preview)} query={query} /></span>
         </div>
       )}
     </button>

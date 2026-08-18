@@ -1208,10 +1208,12 @@ def build_handler(registry: JobRegistry):
                                     if not isinstance(e, dict):
                                         continue
                                     src_text = e.get("post_src", "") or e.get("post_jp", "") or e.get("pre_src", "") or e.get("pre_jp", "")
-                                    dst_text = e.get("pre_dst", "") or e.get("pre_zh", "") or e.get("proofread_dst", "") or e.get("proofread_zh", "")
+                                    # 有效译文：校对版优先，与输出重建时的取值一致
+                                    dst_text = e.get("proofread_dst", "") or e.get("proofread_zh", "") or e.get("pre_dst", "") or e.get("pre_zh", "")
+                                    preview_text = e.get("post_dst_preview", "") or e.get("post_zh_preview", "")
                                     problem_text = e.get("problem", "")
                                     match_src = query.lower() in src_text.lower()
-                                    match_dst = query.lower() in dst_text.lower()
+                                    match_dst = query.lower() in dst_text.lower() or (bool(preview_text) and query.lower() in preview_text.lower())
                                     match_problem = query.lower() in problem_text.lower()
                                     if field == "src" and not match_src:
                                         continue
@@ -1229,6 +1231,7 @@ def build_handler(registry: JobRegistry):
                                             "speaker": e.get("name", ""),
                                             "post_src": src_text,
                                             "pre_dst": dst_text,
+                                            "post_dst_preview": preview_text,
                                             "match_src": match_src,
                                             "match_dst": match_dst,
                                             "match_problem": match_problem,
@@ -2049,6 +2052,8 @@ def build_handler(registry: JobRegistry):
                                         "speaker": e.get("name", ""),
                                         "post_src": e.get("post_src", "") or e.get("post_jp", ""),
                                         "pre_dst": e.get("pre_dst", "") or e.get("pre_zh", ""),
+                                        "proofread_dst": e.get("proofread_dst", "") or e.get("proofread_zh", ""),
+                                        "post_dst_preview": e.get("post_dst_preview", "") or e.get("post_zh_preview", ""),
                                         "problem": e.get("problem", ""),
                                         "trans_by": e.get("trans_by", ""),
                                     })

@@ -125,6 +125,7 @@ export type CacheSearchResult = {
   speaker: string | string[];
   post_src: string;
   pre_dst: string;
+  post_dst_preview?: string;
   match_src: boolean;
   match_dst: boolean;
   match_problem: boolean;
@@ -286,6 +287,8 @@ export type ProblemEntry = {
   speaker: string | string[];
   post_src: string;
   pre_dst: string;
+  proofread_dst?: string;
+  post_dst_preview?: string;
   problem: string;
   trans_by: string;
   // 旧key名兼容
