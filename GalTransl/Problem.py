@@ -53,6 +53,10 @@ def find_problems(
         post_dst = tran.post_dst
         if pre_dst == "":
             continue
+        # 人工背書行（TM-approved／已校對）不再標示問題：核可即核可
+        if getattr(tran, "proofread_by", "") and "TM-approved" in tran.proofread_by:
+            tran.problem = ""
+            continue
         n_symbol = ""
         if "\\r\\n" in pre_src:
             n_symbol = "\\r\\n"
