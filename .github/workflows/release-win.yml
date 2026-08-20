@@ -24,6 +24,9 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Check i18n coverage
+        run: node desktop/scripts/check-i18n.mjs
+
       - name: Build release
         run: python build_release.py
         env:

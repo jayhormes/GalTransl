@@ -21,6 +21,7 @@ const zhTW: Record<string, string> = {
   "AI翻译人名已取消": "AI翻譯人名已取消",
   "API 令牌列表": "API 令牌列表",
   "API错误等待": "API錯誤等待",
+  "Base URL：{0}": "Base URL：{0}",
   "GPT字典": "GPT字典",
   "GPT字典用于人名": "GPT字典用於人名",
   "GPT字典第 {0} 行的原文和译文不能为空": "GPT字典第 {0} 行的原文和譯文不能為空",
