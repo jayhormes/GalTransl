@@ -302,6 +302,28 @@ export type ProjectProblemsResponse = {
   total: number;
 };
 
+// ---- Route Map API types ----
+
+export type ProjectRouteMapResponse = {
+  project_dir: string;
+  exists: boolean;
+  /** _說明：只读说明文字 */
+  notes: string[];
+  /** 文件归属：剧本文件名 → 路线名 */
+  files: Record<string, string>;
+  /** 节点剧情：路线名 → 剧情摘要 */
+  plots: Record<string, string>;
+  /** gt_input 下全部文件名 */
+  input_files: string[];
+};
+
+export type ProjectRouteMapSavePayload = {
+  files: Record<string, string>;
+  plots: Record<string, string>;
+  /** 不传时后端保留原 _說明 */
+  notes?: string[];
+};
+
 // ---- Name Table API types ----
 
 export type NameEntry = {
@@ -710,6 +732,23 @@ export async function deleteCommonDictionaryFile(payload: { filename: string }) 
 
 export async function fetchProjectProblems(projectId: string) {
   return apiRequest<ProjectProblemsResponse>(`/api/projects/${projectId}/problems`);
+}
+
+// ---- Route Map API functions ----
+
+export async function fetchProjectRouteMap(projectId: string) {
+  return apiRequest<ProjectRouteMapResponse>(`/api/projects/${projectId}/routemap`);
+}
+
+export async function saveProjectRouteMap(projectId: string, payload: ProjectRouteMapSavePayload) {
+  return apiRequest<{ success: boolean }>(
+    `/api/projects/${projectId}/routemap`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 // ---- Name Table API functions ----

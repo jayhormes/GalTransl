@@ -1,0 +1,93 @@
+/* ── Project Route Map Page ── */
+/* 版面复用 project-dictionary.css 的 dict-layout / dict-file-item 等，
+   这里只补路线图特有的小部件样式。 */
+
+.route-map-page .dict-layout {
+  overflow: visible;
+}
+
+.route-map-unsaved {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-warning);
+  white-space: nowrap;
+}
+
+.route-map-rename {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.route-map-rename input {
+  flex: 1;
+  min-width: 0;
+}
+
+.route-map-muted {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.route-map-summary-count {
+  font-weight: 500;
+}
+
+.route-map-summary-count--warn {
+  color: var(--color-danger);
+  font-weight: 700;
+}
+
+.route-map-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.route-map-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-strong);
+  font-size: 13px;
+}
+
+.route-map-file-row__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.route-map-file-row .custom-select {
+  flex-shrink: 0;
+  min-width: 160px;
+}
+
+.route-map-notes {
+  margin-top: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-strong);
+}
+
+.route-map-notes summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.route-map-notes ul {
+  margin: var(--space-3) 0 0;
+  padding-left: 20px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1.7;
+}

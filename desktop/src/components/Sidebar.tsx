@@ -33,6 +33,7 @@ const PROJECT_TABS = [
   { path: 'cache', label: t('缓存与问题'), icon: '💾' },
   { path: 'dictionary', label: t('项目字典'), icon: '📖' },
   { path: 'names', label: t('人名翻译'), icon: '👤' },
+  { path: 'routemap', label: t('路线图'), icon: '🗺️' },
   { path: 'config', label: t('配置编辑'), icon: '⚙️' },
 ];
 

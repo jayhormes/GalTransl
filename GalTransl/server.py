@@ -963,6 +963,75 @@ def build_handler(registry: JobRegistry):
                 })
                 return
 
+            # GET/POST /api/projects/:id/routemap — 路线图.json 读写
+            if sub_path == "/routemap":
+                route_path = os.path.join(project_dir, "路线图.json")
+                if self.command == "GET":
+                    data: dict[str, Any] = {}
+                    if os.path.isfile(route_path):
+                        try:
+                            with open(route_path, encoding="utf-8") as f:
+                                data = json.load(f)
+                        except Exception as exc:
+                            self._send_json(
+                                {"error": f"failed to read 路线图.json: {exc}"},
+                                status=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            )
+                            return
+                    input_dir = os.path.join(project_dir, INPUT_FOLDERNAME)
+                    self._send_json({
+                        "project_dir": project_dir,
+                        "exists": os.path.isfile(route_path),
+                        "notes": data.get("_說明") or data.get("_说明") or [],
+                        "files": data.get("文件归属") or {},
+                        "plots": data.get("节点剧情") or {},
+                        "input_files": [
+                            e["name"] for e in _list_dir_entries(input_dir) if e["is_file"]
+                        ],
+                    })
+                    return
+                if self.command == "POST":
+                    try:
+                        payload = self._read_json_body()
+                        files = payload.get("files")
+                        plots = payload.get("plots")
+                        notes = payload.get("notes")
+                        if not isinstance(files, dict) or not isinstance(plots, dict):
+                            self._send_json(
+                                {"error": "files/plots must be objects"},
+                                status=HTTPStatus.BAD_REQUEST,
+                            )
+                            return
+                        files = {str(k): str(v) for k, v in files.items() if str(v).strip()}
+                        plots = {str(k): str(v) for k, v in plots.items()}
+                        if not isinstance(notes, list):
+                            # 未传 notes 时保留原 _說明
+                            old_notes = []
+                            if os.path.isfile(route_path):
+                                try:
+                                    with open(route_path, encoding="utf-8") as f:
+                                        old = json.load(f)
+                                    old_notes = old.get("_說明") or old.get("_说明") or []
+                                except Exception:
+                                    pass
+                            notes = old_notes
+                        out = {
+                            "_說明": [str(n) for n in notes],
+                            "文件归属": dict(sorted(files.items())),
+                            "节点剧情": plots,
+                        }
+                        with open(route_path, "w", encoding="utf-8") as f:
+                            json.dump(out, f, ensure_ascii=False, indent=1)
+                        self._send_json({"success": True})
+                    except Exception as exc:
+                        self._send_json(
+                            {"error": f"failed to save 路线图.json: {exc}"},
+                            status=HTTPStatus.INTERNAL_SERVER_ERROR,
+                        )
+                    return
+                self._send_json({"error": "method not allowed"}, status=HTTPStatus.METHOD_NOT_ALLOWED)
+                return
+
             # POST /api/projects/:id/cache/save
             if sub_path == "/cache/save":
                 if self.command != "POST":

@@ -29,6 +29,11 @@ const ProjectCachePage = lazy(async () => {
   return { default: mod.ProjectCachePage };
 });
 
+const RouteMapPage = lazy(async () => {
+  const mod = await import('../pages/RouteMapPage');
+  return { default: mod.RouteMapPage };
+});
+
 const CONFIG_FILE_KEY = 'galtransl-config-file';
 
 function loadConfigFileName(projectDir: string): string {
@@ -47,6 +52,7 @@ const TAB_MAP: { path: string; label: string }[] = [
   { path: 'config', label: t('配置编辑') },
   { path: 'dictionary', label: t('项目字典') },
   { path: 'names', label: t('人名翻译') },
+  { path: 'routemap', label: t('路线图') },
 ];
 
 /** Shared context passed to every child page */
@@ -100,6 +106,7 @@ export function ProjectLayout() {
   const [cacheVisited, setCacheVisited] = useState(() => activeTab === 'cache');
   const [dictionaryVisited, setDictionaryVisited] = useState(() => activeTab === 'dictionary');
   const [nameVisited, setNameVisited] = useState(() => activeTab === 'names');
+  const [routeMapVisited, setRouteMapVisited] = useState(() => activeTab === 'routemap');
   useEffect(() => {
     if (activeTab === 'cache') {
       setCacheVisited(true);
@@ -118,9 +125,16 @@ export function ProjectLayout() {
     }
   }, [activeTab]);
 
+  useEffect(() => {
+    if (activeTab === 'routemap') {
+      setRouteMapVisited(true);
+    }
+  }, [activeTab]);
+
   const shouldRenderCache = cacheVisited || activeTab === 'cache';
   const shouldRenderDictionary = dictionaryVisited || activeTab === 'dictionary';
   const shouldRenderNames = nameVisited || activeTab === 'names';
+  const shouldRenderRouteMap = routeMapVisited || activeTab === 'routemap';
 
   return (
     <div className="project-layout">
@@ -152,6 +166,15 @@ export function ProjectLayout() {
             style={activeTab !== 'cache' ? { display: 'none' } : undefined}
           >
             <ProjectCachePage ctx={ctx} active={activeTab === 'cache'} />
+          </div>
+        ) : null}
+        {shouldRenderRouteMap ? (
+          <div
+            className="project-layout__keep-alive"
+            hidden={activeTab !== 'routemap'}
+            style={activeTab !== 'routemap' ? { display: 'none' } : undefined}
+          >
+            <RouteMapPage ctx={ctx} active={activeTab === 'routemap'} />
           </div>
         ) : null}
       </Suspense>
