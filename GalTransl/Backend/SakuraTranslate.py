@@ -61,6 +61,58 @@ class CSakuraTranslate(BaseTranslate):
             # 历史上文需喂回简体（模型以简体训练），缓存恢复的行用 tw2sp 反转
             self.opencc_hist = OpenCC("tw2sp.json")
 
+        # 档案级主视角注入：项目根目录 视角表.csv（文件名,视角,性别,备注；* 为默认行）
+        # 繁体维护，载入时 tw2s 转简；查无对应文件时静默不注入
+        self.pov_map = {}
+        self.pov_inject = config.getKey("gpt.povInject", True)
+        try:
+            import csv, os
+            pov_path = os.path.join(config.getProjectDir(), "视角表.csv")
+            if os.path.exists(pov_path):
+                cc_tw2s = OpenCC("tw2s.json")
+                with open(pov_path, encoding="utf-8-sig") as f:
+                    for row in csv.reader(f):
+                        if not row or row[0].strip().startswith(("#", "//")):
+                            continue
+                        fname = row[0].strip()
+                        if not fname or fname.startswith("文件名"):
+                            continue
+                        name = cc_tw2s.convert(row[1].strip()) if len(row) > 1 else ""
+                        gender = cc_tw2s.convert(row[2].strip()) if len(row) > 2 else ""
+                        note = cc_tw2s.convert(row[3].strip()) if len(row) > 3 else ""
+                        if name:
+                            self.pov_map[fname] = (name, gender, note)
+                if self.pov_map:
+                    LOGGER.info(f"视角表已载入：{len(self.pov_map)} 条")
+        except Exception as ex:
+            LOGGER.warning(f"视角表载入失败，跳过视角注入：{ex}")
+
+        # 路线图注入：项目根目录 路线图.json（{"文件归属":{文件名:路线名},"节点剧情":{路线名:摘要}}）
+        # 繁体维护，载入时 tw2s 转简；查无归属或摘要为空时静默不注入（借鉴 my-GalTransl PlotRouteMap）
+        self.route_files = {}
+        self.route_plots = {}
+        self.route_inject = config.getKey("gpt.routeInject", True)
+        try:
+            import json as _json, os
+            route_path = os.path.join(config.getProjectDir(), "路线图.json")
+            if os.path.exists(route_path):
+                cc = OpenCC("tw2s.json")
+                with open(route_path, encoding="utf-8") as f:
+                    data = _json.load(f)
+                self.route_files = {
+                    k: cc.convert(v) for k, v in (data.get("文件归属") or {}).items()
+                }
+                self.route_plots = {
+                    cc.convert(k): cc.convert(v)
+                    for k, v in (data.get("节点剧情") or {}).items()
+                }
+                if self.route_files:
+                    LOGGER.info(
+                        f"路线图已载入：{len(self.route_files)} 个文件归属 / {len(self.route_plots)} 条路线剧情"
+                    )
+        except Exception as ex:
+            LOGGER.warning(f"路线图载入失败，跳过路线注入：{ex}")
+
         self.last_translations = {}
         self.endpoint = endpoint
         self.api_timeout = 30
@@ -162,7 +214,12 @@ class CSakuraTranslate(BaseTranslate):
             history = ""
             if last_translation:
                 history = f"历史翻译：{last_translation}\n"
-            prompt_req = prompt_req.replace("[History]", history)
+            prompt_req = prompt_req.replace(
+                "[History]",
+                self._get_route_block(filename)
+                + self._get_pov_line(filename)
+                + history,
+            )
 
         messages = []
         messages.append({"role": "system", "content": self.system_prompt})
@@ -415,6 +472,33 @@ class CSakuraTranslate(BaseTranslate):
         self.temperature = temperature
         self.frequency_penalty = frequency_penalty
         self.top_p = top_p
+
+    def _get_route_block(self, filename: str) -> str:
+        """路线剧情提示块；查无归属或该路线摘要为空时返回空串（不注入）"""
+        if not self.route_inject or not self.route_files:
+            return ""
+        import re as _re
+        key = filename if filename in self.route_files else _re.sub(r"_\d+$", "", filename)
+        route = self.route_files.get(key, "")
+        plot = self.route_plots.get(route, "") if route else ""
+        if not plot:
+            return ""
+        return f"当前文件所属路线「{route}」的剧情：{plot}\n"
+
+    def _get_pov_line(self, filename: str) -> str:
+        """档案级主视角提示行；查无对应文件或功能关闭时返回空串（不注入）"""
+        if not self.pov_inject or not self.pov_map:
+            return ""
+        import re as _re
+        key = filename if filename in self.pov_map else _re.sub(r"_\d+$", "", filename)
+        row = self.pov_map.get(key) or self.pov_map.get("*")
+        if not row:
+            return ""
+        name, gender, note = row
+        line = f"本文主视角：{name}（{gender}）" if gender else f"本文主视角：{name}"
+        if note:
+            line += f"，{note}"
+        return line + "\n"
 
     def _format_restore_context_line(self, current_tran: CSentense) -> str:
         # 历史上文喂简体：pre_dst 是 opencc 转换后的目标字形（繁体时属模型分布外），
