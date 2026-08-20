@@ -4,6 +4,9 @@ from GalTransl.CSentense import CSentense, CTransList
 from GalTransl import LOGGER
 from GalTransl.Utils import process_escape
 
+# check_dic_use 用的简繁归一转换器（惰性初始化）
+_CHECK_DIC_T2S = None
+
 
 class ifWord:
     __slots__ = ["without_flag", "startswith_flag", "endswith_flag", "word"]
@@ -458,6 +461,12 @@ class CGptDict:
 
     def check_dic_use(self, find_from_str: str, tran: CSentense):
         problem_list = []
+        # 字典 dst 与译文可能简繁不同（简体字典+繁体输出），统一转简体后比对
+        global _CHECK_DIC_T2S
+        if _CHECK_DIC_T2S is None:
+            from opencc import OpenCC
+            _CHECK_DIC_T2S = OpenCC("t2s.json")
+        find_from_str_s = _CHECK_DIC_T2S.convert(find_from_str)
         for dic in self._dic_list:
             if dic.search_word not in tran.post_src:
                 continue
@@ -470,7 +479,10 @@ class CGptDict:
 
             flag = False
             for replace_word in replace_word_list:
-                if replace_word in find_from_str:
+                if (
+                    replace_word in find_from_str
+                    or _CHECK_DIC_T2S.convert(replace_word) in find_from_str_s
+                ):
                     flag = True
                     break
 

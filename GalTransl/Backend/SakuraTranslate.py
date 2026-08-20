@@ -52,11 +52,14 @@ class CSakuraTranslate(BaseTranslate):
             self.token_limit = 0
             self.tokenizer = None
 
+        self.opencc_hist = None
         if self.target_lang == "Simplified_Chinese":
             self.opencc = OpenCC("t2s.json")
         elif self.target_lang == "Traditional_Chinese":
             # s2twp 帶台灣用語詞組轉換（軟件→軟體）；s2tw 只轉字形
             self.opencc = OpenCC("s2twp.json")
+            # 历史上文需喂回简体（模型以简体训练），缓存恢复的行用 tw2sp 反转
+            self.opencc_hist = OpenCC("tw2sp.json")
 
         self.last_translations = {}
         self.endpoint = endpoint
@@ -213,6 +216,8 @@ class CSakuraTranslate(BaseTranslate):
                         line = line[:-1]
                     if line.endswith("」。") or line.endswith("」."):
                         line = line[:-2]
+                # 转换前的原始简体输出留给历史上文使用
+                raw_line = line
                 # 统一简繁体
                 line = self.opencc.convert(line)
                 # 还原换行
@@ -227,6 +232,7 @@ class CSakuraTranslate(BaseTranslate):
 
                 trans_list[i].pre_dst = line
                 trans_list[i].post_dst = line
+                trans_list[i].pre_dst_raw = raw_line
                 trans_list[i].trans_by = self.eng_type
                 result_trans_list.append(trans_list[i])
 
@@ -411,10 +417,18 @@ class CSakuraTranslate(BaseTranslate):
         self.top_p = top_p
 
     def _format_restore_context_line(self, current_tran: CSentense) -> str:
+        # 历史上文喂简体：pre_dst 是 opencc 转换后的目标字形（繁体时属模型分布外），
+        # 优先用转换前的原始输出；缓存恢复的行没有原始输出，用 tw2sp 反转回简体
+        dst = getattr(current_tran, "pre_dst_raw", "")
+        if not dst:
+            dst = current_tran.pre_dst
+            if self.opencc_hist:
+                dst = self.opencc_hist.convert(dst)
+        dst = dst.replace("\r\n", "\\n").replace("\n", "\\n")
         speaker_name = current_tran.get_speaker_name()
         if speaker_name != "":
-            return f"{speaker_name}「{current_tran.pre_dst}」"
-        return f"{current_tran.pre_dst}"
+            return f"{speaker_name}「{dst}」"
+        return f"{dst}"
 
 
     def check_degen_in_process(self, cn: str = ""):
