@@ -460,8 +460,13 @@ async def doLLMTranslate(
     projectConfig.post_dic = CNormalDic(
         initDictList(post_dic_list, default_dic_dir, project_dir)
     )
+    # Sakura/GalTransl 系模型输出简体：GPT 字典以繁体维护时，载入后 tw2s 转简体
+    _sakura_family = any(
+        k in (projectConfig.select_translator or "") for k in ("sakura", "galtransl")
+    )
     projectConfig.gpt_dic = CGptDict(
-        initDictList(gpt_dic_list, default_dic_dir, project_dir)
+        initDictList(gpt_dic_list, default_dic_dir, project_dir),
+        dst_to_simplified=_sakura_family,
     )
 
     if projectConfig.getDictCfgSection().get("sortDict", True):

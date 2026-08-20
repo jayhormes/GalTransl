@@ -322,10 +322,19 @@ class CNormalDic:
 
 
 class CGptDict:
-    def __init__(self, dic_list: list) -> None:
+    def __init__(self, dic_list: list, dst_to_simplified: bool = False) -> None:
+        """dst_to_simplified: Sakura/GalTransl 系模型输出简体，字典以繁体维护时
+        在载入后把 dst 与 note 用 tw2s 转成简体（只转字形，不转词汇，台湾用语保留）"""
         self._dic_list: List[CBasicDicElement] = []
         for dic_path in dic_list:
             self.load_dic(dic_path)  # 加载字典
+        if dst_to_simplified:
+            from opencc import OpenCC
+            cc = OpenCC("tw2s.json")
+            for dic in self._dic_list:
+                dic.replace_word = cc.convert(dic.replace_word)
+                if dic.note:
+                    dic.note = cc.convert(dic.note)
     
     def get_dst(self,word):
         for dic in self._dic_list:
