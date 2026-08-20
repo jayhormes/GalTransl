@@ -733,6 +733,7 @@ class BaseTranslate:
         stream=NOT_GIVEN,
         max_tokens=NOT_GIVEN,
         reasoning_effort=NOT_GIVEN,
+        seed=NOT_GIVEN,
         file_name="",
         base_try_count=0,
         stream_line_callback=None,
@@ -790,6 +791,7 @@ class BaseTranslate:
                         timeout=self.api_timeout,
                         top_p=top_p,
                         reasoning_effort=reasoning_effort,
+                        seed=seed,
                     )
                 )
 

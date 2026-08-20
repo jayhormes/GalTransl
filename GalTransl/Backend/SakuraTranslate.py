@@ -1,4 +1,5 @@
 import sys, asyncio, traceback
+from openai import NOT_GIVEN
 from opencc import OpenCC
 from typing import Optional
 from random import choice
@@ -92,6 +93,8 @@ class CSakuraTranslate(BaseTranslate):
         # DoE 用采样参数覆写；不设置时沿用 _set_temp_type 的引擎默认值
         self.temp_override = config.getKey("gpt.temperature", None)
         self.top_p_override = config.getKey("gpt.topP", None)
+        # 固定采样种子（gold set 成对评测用；llama.cpp 单 slot 下可复现）
+        self.seed_override = config.getKey("gpt.seed", None)
 
         # 路线图注入：项目根目录 路线图.json（{"文件归属":{文件名:路线名},"节点剧情":{路线名:摘要}}）
         # 繁体维护，载入时 tw2s 转简；查无归属或摘要为空时静默不注入（借鉴 my-GalTransl PlotRouteMap）
@@ -249,6 +252,7 @@ class CSakuraTranslate(BaseTranslate):
                 frequency_penalty=self.frequency_penalty,
                 top_p=self.top_p,
                 max_tokens=len(input_str) * 2,
+                seed=int(self.seed_override) if self.seed_override is not None else NOT_GIVEN,
             )
 
             result_list = resp.strip("\n").split("\n")
