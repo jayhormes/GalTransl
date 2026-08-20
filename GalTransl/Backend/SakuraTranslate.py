@@ -87,6 +87,12 @@ class CSakuraTranslate(BaseTranslate):
         except Exception as ex:
             LOGGER.warning(f"视角表载入失败，跳过视角注入：{ex}")
 
+        # 条件式语法提示：批次原文含使役/授受表现时注入一行方向提醒（默认关，DoE 验证中）
+        self.grammar_hint = config.getKey("gpt.grammarHint", False)
+        # DoE 用采样参数覆写；不设置时沿用 _set_temp_type 的引擎默认值
+        self.temp_override = config.getKey("gpt.temperature", None)
+        self.top_p_override = config.getKey("gpt.topP", None)
+
         # 路线图注入：项目根目录 路线图.json（{"文件归属":{文件名:路线名},"节点剧情":{路线名:摘要}}）
         # 繁体维护，载入时 tw2s 转简；查无归属或摘要为空时静默不注入（借鉴 my-GalTransl PlotRouteMap）
         self.route_files = {}
@@ -218,6 +224,7 @@ class CSakuraTranslate(BaseTranslate):
                 "[History]",
                 self._get_route_block(filename)
                 + self._get_pov_line(filename)
+                + self._get_grammar_hint(input_str)
                 + history,
             )
 
@@ -472,6 +479,10 @@ class CSakuraTranslate(BaseTranslate):
         self.temperature = temperature
         self.frequency_penalty = frequency_penalty
         self.top_p = top_p
+        if getattr(self, "temp_override", None) is not None:
+            self.temperature = float(self.temp_override)
+        if getattr(self, "top_p_override", None) is not None:
+            self.top_p = float(self.top_p_override)
 
     def _get_route_block(self, filename: str) -> str:
         """路线剧情提示块；查无归属或该路线摘要为空时返回空串（不注入）"""
@@ -499,6 +510,16 @@ class CSakuraTranslate(BaseTranslate):
         if note:
             line += f"，{note}"
         return line + "\n"
+
+    def _get_grammar_hint(self, input_str: str) -> str:
+        """批次原文含使役/授受表现时的一行方向提醒；功能关闭或未命中时返回空串。
+        依 povlab 铁律：提示必须极短且不含人称代词，否则会泄漏进译文。"""
+        if not self.grammar_hint:
+            return ""
+        import re as _re
+        if _re.search(r"させ|くれ|もらう|もらっ|あげる|あげて|あげた", input_str):
+            return "注意：本段含使役或授受表现，动作的方向与被省略的主语需按上下文判断。\n"
+        return ""
 
     def _format_restore_context_line(self, current_tran: CSentense) -> str:
         # 历史上文喂简体：pre_dst 是 opencc 转换后的目标字形（繁体时属模型分布外），
