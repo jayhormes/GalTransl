@@ -252,7 +252,7 @@ class AIAssistTests(unittest.IsolatedAsyncioTestCase):
 
         for _ in range(100):
             status = manager.status(self.project_dir)
-            if status.get("stage") == "等待 AI 模型回應":
+            if str(status.get("stage", "")).startswith("等待 AI 模型回應"):
                 break
             await asyncio.sleep(0.05)
         else:
@@ -986,3 +986,77 @@ class RestrictedLexiconUnificationTests(unittest.TestCase):
         for text in ("オマンコという言葉", "ぬぷぬぷと音がした", "セックスの話", "おちんちんの話題"):
             self.assertIsNotNone(rx.search(text), text)
         self.assertIsNone(rx.search("おはようございます"))
+
+
+class FakeAnalysisProvider:
+    """分批測試用假 provider：記錄呼叫數，每批回一個以批內容區分的候選。"""
+
+    calls = 0
+
+    def __init__(self, config, options) -> None:
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    async def status(self):
+        return {"available": True}
+
+    async def generate_json(self, *, system_prompt, user_prompt, output_schema):
+        import json
+
+        FakeAnalysisProvider.calls += 1
+        payload = json.loads(user_prompt)
+        first = payload["lines"][0]["index"] if payload["lines"] else 0
+        return {"items": [{
+            "speaker": "凜", "addressee": "拓也", "allowed": [f"拓也{first}號"],
+            "confidence": 0.9, "reason": "test",
+            "evidence": [{"filename": payload["lines"][0]["filename"], "index": first, "text": "x"}],
+        }]}
+
+
+class AnalysisBatchingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.project_dir = self.tmp.name
+        os.makedirs(os.path.join(self.project_dir, "gt_input"), exist_ok=True)
+        self.config = project_config()
+        self.config["aiAssist"]["provider"] = "fake-analysis"
+        self.config["aiAssist"]["analysis"] = {
+            "maxLines": 30, "maxChars": 80000, "maxItems": 20,
+            "evidencePerItem": 2, "allowRestricted": False,
+            "restrictedPatterns": [], "batchLines": 10,
+        }
+        with open(os.path.join(self.project_dir, "config.yaml"), "w", encoding="utf-8") as stream:
+            safe_dump(self.config, stream, allow_unicode=True, sort_keys=False)
+        rows = [{"index": i, "name": "凜", "message": f"セリフその{i}です、拓也。"} for i in range(1, 25)]
+        with open(os.path.join(self.project_dir, "gt_input", "scene.json"), "wb") as stream:
+            stream.write(orjson.dumps(rows))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_analysis_batches_and_dedupes(self) -> None:
+        import asyncio
+        from GalTransl.AIAssist.providers.base import register_provider
+        from GalTransl.AIAssist.project_analysis import ProjectAnalysisService
+
+        register_provider("fake-analysis", FakeAnalysisProvider)
+        FakeAnalysisProvider.calls = 0
+        service = ProjectAnalysisService(self.project_dir, self.config, "config.yaml")
+        draft = asyncio.run(service.generate("address"))
+        # 24 行、batchLines 10 → 3 批；每批一個相異候選 → 3 項草稿
+        self.assertEqual(FakeAnalysisProvider.calls, 3)
+        self.assertEqual(len(draft["items"]), 3)
+        # 同 value 跨批重複時要去重：再跑一次，回傳固定 value
+        async def same(**kw):
+            return {"items": [{
+                "speaker": "凜", "addressee": "拓也", "allowed": ["拓也"],
+                "confidence": 0.9, "reason": "t",
+                "evidence": [{"filename": "scene.json", "index": 1, "text": "x"}]}]}
+        FakeAnalysisProvider.generate_json = staticmethod(lambda **kw: same(**kw))
+        draft2 = asyncio.run(service.generate("address"))
+        self.assertEqual(len(draft2["items"]), 1)

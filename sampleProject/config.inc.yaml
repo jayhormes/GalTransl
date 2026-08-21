@@ -51,6 +51,7 @@ aiAssist:
   analysis:
     maxLines: 800 # 專案預分析送入模型的抽樣行數上限
     maxChars: 80000
+    batchLines: 200 # 每批送給模型的行數（分批送出，批次級進度；高階模型單發巨型請求會極慢）
     maxItems: 100
     evidencePerItem: 3
     allowRestricted: false # 政策 B：預設不上雲

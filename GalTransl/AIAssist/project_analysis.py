@@ -546,57 +546,94 @@ class ProjectAnalysisService:
             )
         if artifact == "dictionary":
             context["rule_term_candidates"] = _term_candidates(sample)
-        report(2, 4, "等待 AI 模型回應", f"{len(sample)} 行樣本")
         ensure_not_stopped()
         system_prompt = (
-            "你是 GalTransl AI Assist 的專案預分析器。這是一次性草稿階段，不得直接改檔。"
-            "只根據提供的 corpus JSON 工作；所有提案都必須附上 corpus 中可核對的 filename/index 證據。"
+            "你是遊戲翻譯專案的預分析助手：從提供的劇本原文 JSON 整理翻譯開工前需要的專案資料"
+            "（稱呼關係、敘事視角、路線分組或術語表）。這是草稿階段，你的輸出不會直接修改任何檔案，"
+            "之後會經人工逐項審核。只根據提供的 corpus JSON 工作；"
+            "所有提案都必須附上 corpus 中可核對的 filename/index 證據。"
             "資料不足時少提案，不得虛構角色、檔案或術語。"
             + _artifact_instruction(artifact)
         )
+        # 分批送出：單發數百行的巨型 turn 在高階模型（max effort）上會磨非常久，
+        # 且完全沒有進度回饋；分批後每批一個 turn、批次級進度可見、可中途停止。
+        batch_lines = max(10, int(self.analysis_config.get("batchLines", 200)))
+        batches = [sample[i : i + batch_lines] for i in range(0, len(sample), batch_lines)] or [[]]
+        raw_candidates: list[Any] = []
+        batch_results: list[Any] = []
         async with create_provider(
             self.config, get_provider_options(self.config)
         ) as provider:
-            request_task = asyncio.create_task(
-                provider.generate_json(
-                    system_prompt=system_prompt,
-                    user_prompt=json.dumps(context, ensure_ascii=False, separators=(",", ":")),
-                    output_schema=artifact_output_schema(artifact),
+            for batch_index, batch in enumerate(batches):
+                ensure_not_stopped()
+                report(
+                    2 + batch_index,
+                    2 + len(batches) + 1,
+                    f"等待 AI 模型回應（批次 {batch_index + 1}/{len(batches)}）",
+                    f"{len(batch)} 行；已累計 {len(raw_candidates)} 項候選",
                 )
-            )
-            while not request_task.done():
-                if stop_event is not None and stop_event.is_set():
-                    request_task.cancel()
-                    await asyncio.gather(request_task, return_exceptions=True)
-                    raise ProjectAnalysisStopped("專案預分析已由使用者停止")
-                await asyncio.wait({request_task}, timeout=0.2)
-            result = await request_task
-        raw_items = _coerce_candidate_items(result)
-        candidates = raw_items[:max_items]
+                batch_context = dict(context)
+                batch_context["lines"] = [line.public() for line in batch]
+                batch_context["rule_file_stats"] = _file_stats(batch)
+                if artifact == "address":
+                    batch_context["rule_address_candidates"] = _address_candidates(
+                        batch, corpus.speaker_counts
+                    )
+                if artifact == "dictionary":
+                    batch_context["rule_term_candidates"] = _term_candidates(batch)
+                request_task = asyncio.create_task(
+                    provider.generate_json(
+                        system_prompt=system_prompt,
+                        user_prompt=json.dumps(
+                            batch_context, ensure_ascii=False, separators=(",", ":")
+                        ),
+                        output_schema=artifact_output_schema(artifact),
+                    )
+                )
+                while not request_task.done():
+                    if stop_event is not None and stop_event.is_set():
+                        request_task.cancel()
+                        await asyncio.gather(request_task, return_exceptions=True)
+                        raise ProjectAnalysisStopped("專案預分析已由使用者停止")
+                    await asyncio.wait({request_task}, timeout=0.2)
+                result = await request_task
+                batch_results.append(result)
+                raw_items = _coerce_candidate_items(result)
+                if isinstance(raw_items, list):
+                    raw_candidates.extend(raw_items)
+        # 跨批去重（同 value 內容只留第一次出現），再套 maxItems 上限
+        seen_values: set[str] = set()
+        deduped: list[Any] = []
+        for raw in raw_candidates:
+            if not isinstance(raw, dict):
+                continue
+            key = json.dumps(_value_from_raw(artifact, raw), ensure_ascii=False, sort_keys=True)
+            if key in seen_values:
+                continue
+            seen_values.add(key)
+            deduped.append(raw)
+        candidates = deduped[:max_items]
         if not candidates:
             # 解析成功但沒有可用 items：把原始回應留底，才有辦法診斷模型到底回了什麼
             debug_path = self._draft_path(artifact) + ".debug.json"
             write_json_atomic(
                 debug_path,
                 {
-                    "note": "AI 回應可解析為 JSON，但找不到可用的 items；原始回應如下",
+                    "note": "AI 回應可解析為 JSON，但找不到可用的 items；各批次原始回應如下",
                     "createdAt": _utcnow(),
-                    "resultKeys": (
-                        sorted(result.keys())
-                        if isinstance(result, dict)
-                        else type(result).__name__
-                    ),
-                    "rawResult": result,
+                    "batchCount": len(batches),
+                    "rawResults": batch_results,
                 },
             )
-        total_units = 4 + len(candidates)
-        report(3, total_units, "驗證 AI 候選", f"{len(candidates)} 項")
+        total_units = 2 + len(batches) + 1 + len(candidates)
+        base_units = 2 + len(batches)
+        report(base_units, total_units, "驗證 AI 候選", f"{len(candidates)} 項")
         line_map = {(line.filename, line.index): line for line in corpus.lines}
         evidence_limit = max(1, int(self.analysis_config.get("evidencePerItem", 3)))
         items: list[dict[str, Any]] = []
         for position, raw in enumerate(candidates):
             ensure_not_stopped()
-            report(3 + position, total_units, "驗證 AI 候選", f"{position + 1} / {len(candidates)}")
+            report(base_units + 1 + position, total_units, "驗證 AI 候選", f"{position + 1} / {len(candidates)}")
             if not isinstance(raw, dict):
                 continue
             value = _value_from_raw(artifact, raw)

@@ -40,6 +40,7 @@ DEFAULT_AI_ASSIST_CONFIG: dict[str, Any] = {
     "analysis": {
         "maxLines": 800,
         "maxChars": 80000,
+        "batchLines": 200,
         "maxItems": 100,
         "evidencePerItem": 3,
         "allowRestricted": False,
