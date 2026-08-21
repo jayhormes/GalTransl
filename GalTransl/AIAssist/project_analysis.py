@@ -173,8 +173,12 @@ def _artifact_instruction(artifact: str) -> str:
 
 
 def _restricted_regex(config: dict[str, Any]) -> re.Pattern[str]:
+    # 政策 B 統一：復用文本掃描的完整 R18 詞表（含擬聲詞），
+    # 避免預分析用較稀疏的詞表把 R 行放行上雲
+    from GalTransl.AIAssist.scan import DEFAULT_RATING_LEXICON
+
     configured = config.get("restrictedPatterns", [])
-    patterns = list(_DEFAULT_RESTRICTED_PATTERNS)
+    patterns = list(_DEFAULT_RESTRICTED_PATTERNS) + [DEFAULT_RATING_LEXICON]
     if isinstance(configured, list):
         patterns.extend(str(item) for item in configured if str(item).strip())
     try:

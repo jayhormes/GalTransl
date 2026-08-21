@@ -726,3 +726,14 @@ class ResultShapeCoercionTests(unittest.TestCase):
         self.assertTrue(all(i["action"] == "keep" for i in out))
         self.assertEqual(_coerce_result_items({"note": "無關"}), [])
         self.assertEqual(_coerce_result_items("gibberish"), [])
+
+
+class RestrictedLexiconUnificationTests(unittest.TestCase):
+    def test_analysis_restricted_covers_scan_lexicon(self) -> None:
+        from GalTransl.AIAssist.project_analysis import _restricted_regex
+
+        rx = _restricted_regex({"restrictedPatterns": []})
+        # 掃描詞表的明確詞與擬聲詞都必須被預分析的政策 B 攔下
+        for text in ("オマンコという言葉", "ぬぷぬぷと音がした", "セックスの話", "おちんちんの話題"):
+            self.assertIsNotNone(rx.search(text), text)
+        self.assertIsNone(rx.search("おはようございます"))
