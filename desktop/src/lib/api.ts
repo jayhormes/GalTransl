@@ -302,6 +302,59 @@ export type ProjectProblemsResponse = {
   total: number;
 };
 
+export type AIAssistMode = 'repair' | 'preprocess';
+
+export type AIAssistSelection = {
+  filename: string;
+  index: number;
+};
+
+export type AIAssistProposal = {
+  selectionId: number;
+  mode: AIAssistMode;
+  filename: string;
+  index: number;
+  speaker: string | string[];
+  problem: string;
+  sourceText: string;
+  originalText: string;
+  suggestedText: string;
+  action: 'keep' | 'replace' | 'human_review';
+  issueCodes: string[];
+  reason: string;
+  validationErrors: string[];
+  reviewHash: string;
+  preprocessKey: string;
+};
+
+export type AIAssistReviewResponse = {
+  provider: string;
+  model: string;
+  reasoningEffort: string;
+  mode: AIAssistMode;
+  proposals: AIAssistProposal[];
+};
+
+export type AIAssistApplyResponse = {
+  success: boolean;
+  mode: AIAssistMode;
+  applied: Array<{ filename: string; index: number }>;
+  skipped: Array<{ reason: string }>;
+  updatedFiles?: string[];
+  overrideFile?: string;
+};
+
+export type AIAssistStatus = {
+  provider: string;
+  available: boolean;
+  model: string;
+  reasoningEffort: string;
+  supportedReasoningEfforts?: string[];
+  account?: Record<string, unknown> | null;
+  rateLimits?: Record<string, unknown> | null;
+  models?: string[];
+};
+
 // ---- Route Map API types ----
 
 export type ProjectRouteMapResponse = {
@@ -732,6 +785,48 @@ export async function deleteCommonDictionaryFile(payload: { filename: string }) 
 
 export async function fetchProjectProblems(projectId: string) {
   return apiRequest<ProjectProblemsResponse>(`/api/projects/${projectId}/problems`);
+}
+
+export async function fetchAIAssistStatus(projectId: string, configFileName = 'config.yaml') {
+  return apiRequest<AIAssistStatus>(
+    `/api/projects/${projectId}/ai-assist/status?config=${encodeURIComponent(configFileName)}`,
+  );
+}
+
+export async function reviewWithAIAssist(
+  projectId: string,
+  payload: {
+    config_file_name: string;
+    mode: AIAssistMode;
+    selections: AIAssistSelection[];
+  },
+) {
+  return apiRequest<AIAssistReviewResponse>(
+    `/api/projects/${projectId}/ai-assist/review`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function applyAIAssistProposals(
+  projectId: string,
+  payload: {
+    config_file_name: string;
+    mode: AIAssistMode;
+    proposals: AIAssistProposal[];
+  },
+) {
+  return apiRequest<AIAssistApplyResponse>(
+    `/api/projects/${projectId}/ai-assist/apply`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 // ---- Route Map API functions ----

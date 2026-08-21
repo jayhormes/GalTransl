@@ -21,6 +21,34 @@ backendSpecific:
       #- https://sakura-share.one/ # 可以使用sakura-share的免费sakura-v1.0模型
     rewriteModelName: "" # 设置自定义的模型名称，在使用ollama时要修改
 
+# AI Assist：主翻譯仍可使用 MiniMax/Sakura；這裡只設定譯前分析與問題修正。
+aiAssist:
+  enabled: false
+  provider: app-server # app-server / openai-compatible
+  model: gpt-5.6-luna # 可換成帳號/端點提供的其他模型
+  reasoningEffort: max
+  timeoutSeconds: 600
+  providerOptions:
+    app-server:
+      command: codex # 可換成其他相容 App Server 的 executable
+      args: [app-server]
+      transport: stdio
+      validateModel: true
+    openai-compatible:
+      endpoint: https://api.openai.com/v1
+      apiKey: ""
+      responseFormat: true
+      sendReasoningEffort: true # 不支援 reasoning_effort 的相容端點可關閉
+  repair:
+    batchSize: 12
+    contextLines: 2
+    maxItems: 50
+  preprocess:
+    batchSize: 12
+    contextLines: 2
+    maxItems: 50
+    autoEnablePlugin: true
+
 # 插件，插件列表可在启动程序后选择show-plugs查看，或在plugins目录内查看
 plugin:
   filePlugin: file_galtransl_json # 用于支持更多格式，字幕file_subtitle_srt_lrc_vtt，小说file_epub_epub或file_plaintext_txt，mtooljson用file_i18n_json

@@ -21,6 +21,7 @@ import {
   ConfigSectionNav,
   CommonSettingsSection,
   BackendSettingsSection,
+  AIAssistSettingsSection,
   PluginSettingsSection,
   DictionarySettingsSection,
   ProblemAnalyzeSection,
@@ -40,7 +41,7 @@ export function ProjectConfigPage({ ctx }: { ctx: ProjectPageContext }) {
   const [searchParams] = useSearchParams();
   const [activeSection, setActiveSection] = useState<ConfigSectionKey>(() => {
     const s = searchParams.get('section');
-    if (s && ['common', 'backendSpecific', 'plugin', 'dictionary', 'problemAnalyze', 'retranslKey'].includes(s)) return s as ConfigSectionKey;
+    if (s && ['common', 'backendSpecific', 'aiAssist', 'plugin', 'dictionary', 'problemAnalyze', 'retranslKey'].includes(s)) return s as ConfigSectionKey;
     return 'common';
   });
   const [yamlView, setYamlView] = useState(false);
@@ -332,6 +333,18 @@ export function ProjectConfigPage({ ctx }: { ctx: ProjectPageContext }) {
                     setConfig((prev) => prev ? { ...prev, proxy: newProxy } : prev);
                     setSaveSuccess(false);
                     setDirty(true);
+                  }}
+                  onDirty={() => { setSaveSuccess(false); setDirty(true); }}
+                />
+              )}
+
+              {activeSection === 'aiAssist' && (
+                <AIAssistSettingsSection
+                  projectId={projectId}
+                  configFileName={configFileName}
+                  config={(config?.aiAssist as Record<string, unknown>) || {}}
+                  onChange={(newAIAssist) => {
+                    setConfig((prev) => prev ? { ...prev, aiAssist: newAIAssist } : prev);
                   }}
                   onDirty={() => { setSaveSuccess(false); setDirty(true); }}
                 />

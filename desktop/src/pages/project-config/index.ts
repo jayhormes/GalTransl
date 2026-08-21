@@ -6,4 +6,5 @@ export { PluginSettingsSection } from './PluginSettingsSection';
 export { DictionarySettingsSection } from './DictionarySettingsSection';
 export { ProblemAnalyzeSection } from './ProblemAnalyzeSection';
 export { RetranslKeySection } from './RetranslKeySection';
+export { AIAssistSettingsSection } from './AIAssistSettingsSection';
 export { ConfigFieldRow, ConfigFieldGroup } from './ConfigFieldRow';

@@ -18,6 +18,9 @@ import {
   type CacheReplaceField,
   type CacheReplaceFileDetail,
   type ProblemEntry,
+  type AIAssistMode,
+  type AIAssistProposal,
+  type AIAssistReviewResponse,
   fetchProjectCache,
   fetchCacheFile,
   saveCacheFile,
@@ -25,6 +28,8 @@ import {
   searchCache,
   replaceCache,
   fetchProjectProblems,
+  reviewWithAIAssist,
+  applyAIAssistProposals,
   fetchProjectConfig,
   getCacheBrowserFontSizePreference,
   updateProjectConfig } from '../lib/api';
@@ -433,6 +438,10 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
   // Problems tab state
   const [problems, setProblems] = useState<ProblemEntry[]>([]);
   const [loadingProblems, setLoadingProblems] = useState(false);
+  const [aiReviewLoading, setAIReviewLoading] = useState(false);
+  const [aiApplying, setAIApplying] = useState(false);
+  const [aiReview, setAIReview] = useState<AIAssistReviewResponse | null>(null);
+  const [selectedAIProposals, setSelectedAIProposals] = useState<Set<number>>(new Set());
   // Retransl keyword popover editor
   const [retranslEditor, setRetranslEditor] = useState<{
     type: string;
@@ -1011,6 +1020,59 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
     }
   }, [projectId, configFileName]);
 
+  const handleAIReview = useCallback(async (items: ProblemEntry[], mode: AIAssistMode) => {
+    if (!projectId || items.length === 0) return;
+    setAIReviewLoading(true);
+    setLocalError(null);
+    setInfo(null);
+    try {
+      const unique = new Map<string, { filename: string; index: number }>();
+      for (const item of items) {
+        unique.set(`${item.filename}:${item.index}`, { filename: item.filename, index: item.index });
+      }
+      const result = await reviewWithAIAssist(projectId, {
+        config_file_name: configFileName,
+        mode,
+        selections: Array.from(unique.values()),
+      });
+      setAIReview(result);
+      setSelectedAIProposals(new Set(
+        result.proposals
+          .filter((proposal) => proposal.action === 'replace' && proposal.validationErrors.length === 0)
+          .map((proposal) => proposal.selectionId),
+      ));
+    } catch (err) {
+      setLocalError(normalizeError(err, t('AI Assist 審查失敗')));
+    } finally {
+      setAIReviewLoading(false);
+    }
+  }, [configFileName, projectId]);
+
+  const handleApplyAIReview = useCallback(async () => {
+    if (!projectId || !aiReview) return;
+    const proposals = aiReview.proposals.filter((proposal) => selectedAIProposals.has(proposal.selectionId));
+    if (proposals.length === 0) return;
+    setAIApplying(true);
+    setLocalError(null);
+    try {
+      const result = await applyAIAssistProposals(projectId, {
+        config_file_name: configFileName,
+        mode: aiReview.mode,
+        proposals,
+      });
+      setInfo(aiReview.mode === 'repair'
+        ? t('AI Assist 已套用 {0} 筆校對；略過 {1} 筆', result.applied.length, result.skipped.length)
+        : t('AI Assist 已儲存 {0} 筆譯前 override；下次重翻時生效', result.applied.length));
+      setAIReview(null);
+      setSelectedAIProposals(new Set());
+      await refreshVisibleData();
+    } catch (err) {
+      setLocalError(normalizeError(err, t('套用 AI Assist 提案失敗')));
+    } finally {
+      setAIApplying(false);
+    }
+  }, [aiReview, configFileName, projectId, refreshVisibleData, selectedAIProposals]);
+
   const handleSelectFile = (file: string) => {
     if (file === selectedFile) return;
     // 先保存当前文件的修改到 entriesMap
@@ -1558,6 +1620,32 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                           <span className="cache-problems-group__type">{t(type)}</span>
                         </span>
                         <span className="cache-problems-group__count">{items.length}</span>
+                        <div className="cache-problems-group__ai-actions">
+                          <button
+                            type="button"
+                            className="cache-problems-group__ai"
+                            disabled={aiReviewLoading}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void handleAIReview(items, 'repair');
+                            }}
+                            title={t('使用 AI Assist 審查並修正這類問題')}
+                          >
+                            {aiReviewLoading ? '…' : 'AI修'}
+                          </button>
+                          <button
+                            type="button"
+                            className="cache-problems-group__ai cache-problems-group__ai--pre"
+                            disabled={aiReviewLoading}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void handleAIReview(items, 'preprocess');
+                            }}
+                            title={t('使用 AI Assist 產生譯前來源 override')}
+                          >
+                            AI前
+                          </button>
+                        </div>
                         <button
                           type="button"
                           className={`cache-problems-group__retransl${retranslEditor?.type === type ? ' cache-problems-group__retransl--active' : ''}`}
@@ -1713,6 +1801,75 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
           )}
         </div>
       </div>
+      {aiReview && createPortal((
+        <div
+          className="ai-assist-modal__backdrop"
+          role="presentation"
+          onMouseDown={() => { if (!aiApplying) setAIReview(null); }}
+        >
+          <section
+            className="ai-assist-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="AI Assist"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <header className="ai-assist-modal__header">
+              <div>
+                <h2>AI Assist · {aiReview.mode === 'repair' ? t('問題修正') : t('譯前分析')}</h2>
+                <p>{aiReview.provider} · {aiReview.model} · {aiReview.reasoningEffort}</p>
+              </div>
+              <button type="button" className="ai-assist-modal__close" disabled={aiApplying} onClick={() => setAIReview(null)}>✕</button>
+            </header>
+            <div className="ai-assist-modal__list">
+              {aiReview.proposals.map((proposal: AIAssistProposal) => {
+                const selectable = proposal.action === 'replace' && proposal.validationErrors.length === 0;
+                return (
+                  <article key={`${proposal.filename}:${proposal.index}`} className={`ai-assist-proposal ai-assist-proposal--${proposal.action}`}>
+                    <div className="ai-assist-proposal__meta">
+                      <label>
+                        <input
+                          type="checkbox"
+                          disabled={!selectable || aiApplying}
+                          checked={selectedAIProposals.has(proposal.selectionId)}
+                          onChange={(event) => {
+                            setSelectedAIProposals((current) => {
+                              const next = new Set(current);
+                              if (event.target.checked) next.add(proposal.selectionId);
+                              else next.delete(proposal.selectionId);
+                              return next;
+                            });
+                          }}
+                        />
+                        {proposal.filename} #{proposal.index}
+                      </label>
+                      <span>{proposal.action === 'replace' ? t('建議替換') : proposal.action === 'keep' ? t('維持原文') : t('需要人工確認')}</span>
+                    </div>
+                    <div className="ai-assist-proposal__source"><strong>{t('來源')}</strong>{escapeControlChars(proposal.sourceText)}</div>
+                    <div className="ai-assist-proposal__compare">
+                      <div><strong>{t('目前')}</strong><p>{escapeControlChars(proposal.originalText)}</p></div>
+                      <div><strong>{t('建議')}</strong><p>{escapeControlChars(proposal.suggestedText || '—')}</p></div>
+                    </div>
+                    <p className="ai-assist-proposal__reason">{proposal.reason}</p>
+                    {proposal.validationErrors.length > 0 && (
+                      <p className="ai-assist-proposal__validation">{proposal.validationErrors.join('；')}</p>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+            <footer className="ai-assist-modal__footer">
+              <span>{t('已選 {0} / {1}', selectedAIProposals.size, aiReview.proposals.length)}</span>
+              <div>
+                <Button variant="secondary" disabled={aiApplying} onClick={() => setAIReview(null)}>{t('取消')}</Button>
+                <Button disabled={aiApplying || selectedAIProposals.size === 0} onClick={() => void handleApplyAIReview()}>
+                  {aiApplying ? t('套用中…') : aiReview.mode === 'repair' ? t('套用為校對譯文') : t('儲存譯前 override')}
+                </Button>
+              </div>
+            </footer>
+          </section>
+        </div>
+      ), document.body)}
       {contextMenu && createPortal(
         <div
           ref={contextMenuRef}

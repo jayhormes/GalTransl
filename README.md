@@ -41,6 +41,7 @@
 * [上手教程](https://github.com/XD2333/GalTransl#上手教程)：全流程介绍如何制作一个机翻补丁，**只想看怎么使用本工具的话，可以直接跳转第2章的2.2节**   
 * [配置文件与翻译引擎设置](https://github.com/XD2333/GalTransl#配置文件与翻译引擎设置)：本篇详细介绍各个翻译引擎API的调用与配置方式。   
 * [GalTransl核心功能介绍](https://github.com/XD2333/GalTransl#galtransl核心功能介绍)：介绍GPT字典、缓存、普通字典、找问题等功能。
+* [AI Assist 設定與使用](./AI_ASSIST.md)：透過可替換的 App Server 或 OpenAI-compatible provider 進行譯前分析與問題修正。
 * 后续教程已经[转移至Wiki](https://github.com/xd2333/GalTransl/wiki)
 
 ## 环境准备

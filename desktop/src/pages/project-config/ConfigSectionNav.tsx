@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { t } from '../../lib/i18n';
 
-export type ConfigSectionKey = 'common' | 'backendSpecific' | 'plugin' | 'dictionary' | 'problemAnalyze' | 'retranslKey';
+export type ConfigSectionKey = 'common' | 'backendSpecific' | 'aiAssist' | 'plugin' | 'dictionary' | 'problemAnalyze' | 'retranslKey';
 
 export interface ConfigSectionDef {
   key: ConfigSectionKey;
@@ -12,6 +12,7 @@ export interface ConfigSectionDef {
 export const CONFIG_SECTIONS: ConfigSectionDef[] = [
   { key: 'common', label: t('通用设置'), icon: '⚙️' },
   { key: 'backendSpecific', label: t('翻译后端'), icon: '🤖' },
+  { key: 'aiAssist', label: 'AI Assist', icon: '✨' },
   { key: 'plugin', label: t('插件设置'), icon: '🧩' },
   { key: 'dictionary', label: t('字典设置'), icon: '📖' },
   { key: 'problemAnalyze', label: t('问题分析'), icon: '🔍' },

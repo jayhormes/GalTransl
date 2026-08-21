@@ -1,0 +1,11 @@
+Core:
+  Name: AI Assist 譯前覆寫
+  Type: text
+  Module: text_ai_assist_preprocess
+
+Documentation:
+  Author: GalTransl
+  Version: 1.0
+  Description: 套用已由使用者核准的 AI Assist 句子級譯前 override。本插件只讀本機 sidecar，不直接呼叫任何 AI 服務。
+
+Settings: {}
