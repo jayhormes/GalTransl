@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
+import { useLocation } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { Button } from '../components/Button';
 import { CustomSelect } from '../components/CustomSelect';
@@ -21,13 +22,8 @@ import {
   type AIAssistMode,
   type AIAssistProposal,
   type AIAssistReviewResponse,
-  type AIScanStatus,
   type AIScanResults,
-  type AIScanMode,
-  fetchAIScanStatus,
   fetchAIScanResults,
-  startAIScan,
-  stopAIScan,
   fetchProjectCache,
   fetchCacheFile,
   saveCacheFile,
@@ -56,7 +52,12 @@ function unescapeControlChars(text: string): string {
   return text.replace(/\\r/g, '\r').replace(/\\n/g, '\n');
 }
 
-type SidebarTab = 'files' | 'search' | 'problems' | 'scan';
+type SidebarTab = 'files' | 'search' | 'problems';
+
+/** Keep sidebar badges readable without letting large counts widen the tab bar. */
+function formatSidebarTabCount(count: number): string {
+  return count > 999 ? '999+' : String(count);
+}
 
 /** 掃描結果的檔名以來源檔為準，快取檔一律 .json；比對一律去副檔名 */
 function fileStem(name: string): string {
@@ -328,6 +329,7 @@ function SearchResultCard({
 /* ── Main Page ── */
 export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageContext; active?: boolean }) {
   const { projectId, configFileName } = ctx;
+  const location = useLocation();
   const { nameDict } = useNameDict(projectId);
   const [cacheBrowserFontSize, setCacheBrowserFontSize] = useState(() => getCacheBrowserFontSizePreference());
 
@@ -465,79 +467,21 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
   const [aiReview, setAIReview] = useState<AIAssistReviewResponse | null>(null);
   const [selectedAIProposals, setSelectedAIProposals] = useState<Set<number>>(new Set());
 
-  // ── 文本掃描（分級＋語彙候補） ──
-  const [scanStatus, setScanStatus] = useState<AIScanStatus | null>(null);
+  // Keep scan ratings visible on cache rows; scan controls live under AI Assist.
   const [scanResults, setScanResults] = useState<AIScanResults | null>(null);
-  const [scanBusy, setScanBusy] = useState(false);
-  const [scanMode, setScanMode] = useState<AIScanMode>('rating_vocab');
-  const scanPrevStatusRef = useRef<string>('');
-
-  const refreshScanStatus = useCallback(async () => {
-    try {
-      setScanStatus(await fetchAIScanStatus(projectId));
-    } catch {
-      // 後端未啟動時靜默
-    }
-  }, [projectId]);
 
   const loadScanResults = useCallback(async () => {
     try {
       setScanResults(await fetchAIScanResults(projectId, configFileName));
     } catch {
-      // 尚無結果時靜默
+      setScanResults(null);
     }
   }, [projectId, configFileName]);
 
   useEffect(() => {
-    if (sidebarTab !== 'scan') return;
-    void refreshScanStatus();
+    setScanResults(null);
     void loadScanResults();
-  }, [sidebarTab, refreshScanStatus, loadScanResults]);
-
-  const scanRunning = scanStatus?.status === 'running' || scanStatus?.status === 'pending';
-
-  useEffect(() => {
-    if (!scanRunning) return;
-    const timer = setInterval(() => { void refreshScanStatus(); }, 2000);
-    return () => clearInterval(timer);
-  }, [scanRunning, refreshScanStatus]);
-
-  useEffect(() => {
-    const current = scanStatus?.status ?? '';
-    const prev = scanPrevStatusRef.current;
-    scanPrevStatusRef.current = current;
-    if ((prev === 'running' || prev === 'pending') && (current === 'completed' || current === 'stopped' || current === 'failed')) {
-      void loadScanResults();
-    }
-  }, [scanStatus?.status, loadScanResults]);
-
-  const handleScanStart = useCallback(async (files?: string[]) => {
-    setScanBusy(true);
-    setLocalError(null);
-    try {
-      const payload: { config_file_name: string; files?: string[]; mode?: AIScanMode } = {
-        config_file_name: configFileName,
-        mode: scanMode,
-      };
-      if (files && files.length > 0) payload.files = files;
-      setScanStatus(await startAIScan(projectId, payload));
-    } catch (err) {
-      setLocalError(normalizeError(err, t('文本掃描啟動失敗')));
-    } finally {
-      setScanBusy(false);
-    }
-  }, [projectId, configFileName, scanMode]);
-
-  const handleScanStop = useCallback(async () => {
-    setScanBusy(true);
-    try {
-      setScanStatus(await stopAIScan(projectId));
-    } catch (err) {
-      setLocalError(normalizeError(err, t('停止文本掃描失敗')));
-    } finally {
-      setScanBusy(false);
-    }
-  }, [projectId]);
+  }, [loadScanResults]);
 
   const ratingsByStem = useMemo(() => {
     const map = new Map<string, Record<string, 'R' | 'G'>>();
@@ -549,17 +493,6 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
     return map;
   }, [scanResults]);
 
-  const scanRatingStats = useMemo(() => {
-    let rLines = 0;
-    let totalLines = 0;
-    for (const table of ratingsByStem.values()) {
-      for (const value of Object.values(table)) {
-        totalLines += 1;
-        if (value === 'R') rLines += 1;
-      }
-    }
-    return { rLines, totalLines };
-  }, [ratingsByStem]);
   // Retransl keyword popover editor
   const [retranslEditor, setRetranslEditor] = useState<{
     type: string;
@@ -1054,9 +987,10 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
       loadCacheFiles(),
       runGlobalSearch(),
       loadProblems(),
+      loadScanResults(),
       refreshCurrentFile(),
     ]);
-  }, [loadCacheFiles, loadProblems, projectId, refreshCurrentFile, runGlobalSearch]);
+  }, [loadCacheFiles, loadProblems, loadScanResults, projectId, refreshCurrentFile, runGlobalSearch]);
 
   useEffect(() => {
     const wasActive = activeRef.current;
@@ -1329,6 +1263,26 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
     setInfo(null);
   };
 
+  const handledExternalJumpRef = useRef('');
+  useEffect(() => {
+    if (!active || !location.search) {
+      handledExternalJumpRef.current = '';
+      return;
+    }
+    if (cacheFiles.length === 0) return;
+    const params = new URLSearchParams(location.search);
+    const sourceFilename = params.get('file');
+    const index = Number(params.get('index'));
+    if (!sourceFilename || !Number.isInteger(index) || index < 0) return;
+    const jumpKey = `${projectId}:${sourceFilename}:${index}`;
+    if (handledExternalJumpRef.current === jumpKey) return;
+    const target = cacheFiles.find((file) => fileStem(file.name) === fileStem(sourceFilename));
+    if (!target) return;
+    handledExternalJumpRef.current = jumpKey;
+    setSidebarTab('files');
+    handleJumpToFile(target.name, index);
+  }, [active, cacheFiles, location.search, projectId]);
+
   // Replace preview (dry run)
   const handleReplacePreview = async () => {
     if (!replaceQuery.trim()) return;
@@ -1431,8 +1385,9 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
               type="button"
               className={`cache-sidebar-tab ${sidebarTab === 'files' ? 'cache-sidebar-tab--active' : ''}`}
               onClick={() => setSidebarTab('files')}
+              title={dirtyFiles.size > 0 ? `${t('文件')} (${dirtyFiles.size})` : t('文件')}
             >
-              {t('文件')}{dirtyFiles.size > 0 ? <span className="cache-sidebar-tab__badge">{dirtyFiles.size}</span> : ''}
+              {t('文件')}{dirtyFiles.size > 0 ? <span className="cache-sidebar-tab__badge">{formatSidebarTabCount(dirtyFiles.size)}</span> : ''}
             </button>
             <button
               type="button"
@@ -1445,15 +1400,9 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
               type="button"
               className={`cache-sidebar-tab ${sidebarTab === 'problems' ? 'cache-sidebar-tab--active' : ''}`}
               onClick={() => { setSidebarTab('problems'); void loadProblems(); }}
+              title={problems.length > 0 ? `${t('问题')} (${problems.length})` : t('问题')}
             >
-              {t('问题')}{problems.length > 0 ? <span className="cache-sidebar-tab__badge">{problems.length}</span> : ''}
-            </button>
-            <button
-              type="button"
-              className={`cache-sidebar-tab ${sidebarTab === 'scan' ? 'cache-sidebar-tab--active' : ''}`}
-              onClick={() => setSidebarTab('scan')}
-            >
-              {t('掃描')}{scanRunning ? <span className="cache-sidebar-tab__badge cache-sidebar-tab__badge--busy">…</span> : ''}
+              {t('问题')}{problems.length > 0 ? <span className="cache-sidebar-tab__badge">{formatSidebarTabCount(problems.length)}</span> : ''}
             </button>
           </div>
 
@@ -1852,193 +1801,6 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
             </div>
           )}
 
-          {/* Tab: 文本掃描（分級＋語彙候補） */}
-          {sidebarTab === 'scan' && (
-            <div className="cache-scan-panel">
-              <div className="cache-scan-panel__hint">
-                {t('用 AI Assist 後端逐窗掃描原文：分級寫入分級表，語彙候補供入典參考。')}
-              </div>
-              <div className="cache-scan-mode">
-                <button
-                  type="button"
-                  className={`cache-scan-mode__btn ${scanMode === 'rating_vocab' ? 'cache-scan-mode__btn--active' : ''}`}
-                  onClick={() => setScanMode('rating_vocab')}
-                >
-                  {t('分級＋語彙')}
-                </button>
-                <button
-                  type="button"
-                  className={`cache-scan-mode__btn ${scanMode === 'entity_terms' ? 'cache-scan-mode__btn--active' : ''}`}
-                  onClick={() => setScanMode('entity_terms')}
-                  title={t('抽取人名、地名、組織與特殊物品候補（空專案第 0 段用）')}
-                >
-                  {t('實體詞')}
-                </button>
-              </div>
-              <div className="cache-scan-panel__actions">
-                <Button
-                  variant="primary"
-                  disabled={scanBusy || scanRunning}
-                  onClick={() => void handleScanStart()}
-                >
-                  {t('掃描全部')}
-                </Button>
-                <Button
-                  disabled={scanBusy || scanRunning || !selectedFile}
-                  onClick={() => selectedFile && void handleScanStart([selectedFile])}
-                >
-                  {t('掃描目前檔案')}
-                </Button>
-                {scanRunning && (
-                  <Button disabled={scanBusy} onClick={() => void handleScanStop()}>
-                    {t('停止')}
-                  </Button>
-                )}
-              </div>
-
-              {scanStatus && scanStatus.status !== 'idle' && (
-                <div className="cache-scan-panel__status">
-                  <div className="cache-scan-panel__status-line">
-                    <span>
-                      {scanStatus.status === 'running' || scanStatus.status === 'pending'
-                        ? t('掃描中 {0} / {1} 窗', scanStatus.done_windows ?? 0, scanStatus.total_windows ?? 0)
-                        : scanStatus.status === 'completed'
-                          ? t('掃描完成')
-                          : scanStatus.status === 'stopped'
-                            ? t('已停止（結果保留）')
-                            : t('掃描失敗')}
-                    </span>
-                    {scanStatus.model && <span className="cache-scan-panel__model">{scanStatus.provider} · {scanStatus.model}</span>}
-                  </div>
-                  {scanRunning && (
-                    <>
-                      <div className="cache-scan-progress">
-                        <div
-                          className="cache-scan-progress__bar"
-                          style={{ width: `${Math.round(((scanStatus.done_windows ?? 0) / Math.max(scanStatus.total_windows ?? 1, 1)) * 100)}%` }}
-                        />
-                      </div>
-                      <div className="cache-scan-panel__status-detail">
-                        {scanStatus.current_file || ''}
-                        {(scanStatus.failed_windows ?? 0) > 0 && ` · ${t('失敗 {0} 窗', scanStatus.failed_windows ?? 0)}`}
-                      </div>
-                    </>
-                  )}
-                  {scanStatus.status === 'failed' && scanStatus.error && (
-                    <div className="cache-scan-panel__error">{scanStatus.error}</div>
-                  )}
-                </div>
-              )}
-
-              {scanRatingStats.totalLines > 0 && (
-                <div className="cache-scan-panel__summary">
-                  {t('分級：R {0} 行 / 共 {1} 行', scanRatingStats.rLines, scanRatingStats.totalLines)}
-                  {scanResults?.ratingsMeta.updated_at && (
-                    <span className="cache-scan-panel__stamp">{scanResults.ratingsMeta.updated_at}</span>
-                  )}
-                </div>
-              )}
-
-              {scanResults && scanResults.terms.length > 0 && (
-                <>
-                  <div className="cache-scan-panel__terms-header">
-                    <h4>{t('語彙候補 ({0})', scanResults.terms.length)}</h4>
-                    <button
-                      type="button"
-                      className="cache-scan-panel__copy"
-                      onClick={() => {
-                        const text = scanResults.terms
-                          .filter((item) => !item.in_dict)
-                          .map((item) => item.term)
-                          .join('\n');
-                        void navigator.clipboard.writeText(text);
-                        setInfo(t('已複製未入典語彙'));
-                      }}
-                      title={t('複製所有未入典語彙')}
-                    >
-                      {t('複製未入典')}
-                    </button>
-                  </div>
-                  <div className="cache-scan-terms">
-                    {scanResults.terms.map((item) => {
-                      const example = item.examples[0];
-                      return (
-                        <button
-                          type="button"
-                          key={item.term}
-                          className="cache-scan-term"
-                          onClick={() => {
-                            if (!example) return;
-                            const target = cacheFiles.find((f) => fileStem(f.name) === fileStem(example.filename));
-                            if (target) handleJumpToFile(target.name, example.index);
-                          }}
-                          title={example ? t('跳转到 {0} #{1}', example.filename, example.index) : item.term}
-                        >
-                          <span className="cache-scan-term__text">{item.term}</span>
-                          <span className="cache-scan-term__count">×{item.count}</span>
-                          {item.in_dict && <span className="cache-scan-term__dict">{t('已入典')}</span>}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-
-              {scanResults && scanResults.entities.length > 0 && (
-                <>
-                  <div className="cache-scan-panel__terms-header">
-                    <h4>{t('實體詞候補 ({0})', scanResults.entities.length)}</h4>
-                    <button
-                      type="button"
-                      className="cache-scan-panel__copy"
-                      onClick={() => {
-                        const text = scanResults.entities
-                          .filter((item) => !item.in_dict)
-                          .map((item) => item.term)
-                          .join('\n');
-                        void navigator.clipboard.writeText(text);
-                        setInfo(t('已複製未入典語彙'));
-                      }}
-                      title={t('複製所有未入典語彙')}
-                    >
-                      {t('複製未入典')}
-                    </button>
-                  </div>
-                  <div className="cache-scan-terms">
-                    {scanResults.entities.map((item) => {
-                      const example = item.examples[0];
-                      return (
-                        <button
-                          type="button"
-                          key={`ent-${item.canonical}`}
-                          className="cache-scan-term"
-                          onClick={() => {
-                            if (!example) return;
-                            const target = cacheFiles.find((f) => fileStem(f.name) === fileStem(example.filename));
-                            if (target) handleJumpToFile(target.name, example.index);
-                          }}
-                          title={example ? t('跳转到 {0} #{1}', example.filename, example.index) : item.term}
-                        >
-                          {item.type && (
-                            <span className={`cache-scan-term__type cache-scan-term__type--${item.type}`}>
-                              {item.type === 'person' ? t('人') : item.type === 'location' ? t('地') : item.type === 'organization' ? t('組') : t('物')}
-                            </span>
-                          )}
-                          <span className="cache-scan-term__text">{item.term}</span>
-                          <span className="cache-scan-term__count">×{item.count}</span>
-                          {item.in_dict && <span className="cache-scan-term__dict">{t('已入典')}</span>}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-
-              {!scanRunning && (!scanResults || (scanResults.terms.length === 0 && scanResults.entities.length === 0 && scanRatingStats.totalLines === 0)) && (
-                <div className="cache-scan-panel__empty">{t('尚未掃描。需在配置的 AI Assist 區塊啟用並設定後端。')}</div>
-              )}
-            </div>
-          )}
         </aside>
 
         <div

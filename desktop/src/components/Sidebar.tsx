@@ -34,7 +34,7 @@ const PROJECT_TABS = [
   { path: 'dictionary', label: t('项目字典'), icon: '📖' },
   { path: 'names', label: t('人名翻译'), icon: '👤' },
   { path: 'routemap', label: t('路线图'), icon: '🗺️' },
-  { path: 'analysis', label: t('AI 專案預分析'), icon: '✨' },
+  { path: 'analysis', label: 'AI Assist', icon: '✨' },
   { path: 'config', label: t('配置编辑'), icon: '⚙️' },
 ];
 

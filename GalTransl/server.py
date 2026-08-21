@@ -972,17 +972,33 @@ def build_handler(registry: JobRegistry):
 
             # GET /api/projects/:id/ai-assist/status
             # GET /api/projects/:id/ai-assist/artifacts
+            # GET /api/projects/:id/ai-assist/artifacts/status
             # GET /api/projects/:id/ai-assist/scan/status
             # GET /api/projects/:id/ai-assist/scan/results
             # POST /api/projects/:id/ai-assist/review
             # POST /api/projects/:id/ai-assist/apply
             # POST /api/projects/:id/ai-assist/artifacts/generate
+            # POST /api/projects/:id/ai-assist/artifacts/stop
             # POST /api/projects/:id/ai-assist/artifacts/publish
             # POST /api/projects/:id/ai-assist/scan/start
             # POST /api/projects/:id/ai-assist/scan/stop
             if sub_path.startswith("/ai-assist/"):
                 action = sub_path[len("/ai-assist/"):]
                 try:
+                    if action == "artifacts/status":
+                        if self.command != "GET":
+                            self._send_json(
+                                {"error": "method not allowed"},
+                                status=HTTPStatus.METHOD_NOT_ALLOWED,
+                            )
+                            return
+                        from GalTransl.AIAssist.project_analysis import (
+                            PROJECT_ANALYSIS_JOBS,
+                        )
+
+                        self._send_json(PROJECT_ANALYSIS_JOBS.status(project_dir))
+                        return
+
                     if action == "scan/status":
                         if self.command != "GET":
                             self._send_json(
@@ -1080,18 +1096,26 @@ def build_handler(registry: JobRegistry):
                     if action == "artifacts/generate":
                         artifact = str(payload.get("artifact", "")).strip()
                         allow_restricted = bool(payload.get("allow_restricted", False))
-                        service = ProjectAnalysisService(
-                            project_dir, project_config, config_name
+                        from GalTransl.AIAssist.project_analysis import (
+                            PROJECT_ANALYSIS_JOBS,
                         )
-                        from asyncio import run as run_async
 
-                        result = run_async(
-                            service.generate(
+                        self._send_json(
+                            PROJECT_ANALYSIS_JOBS.start(
+                                project_dir,
+                                project_config,
+                                config_name,
                                 artifact,
                                 allow_restricted=allow_restricted,
                             )
                         )
-                        self._send_json(result)
+                        return
+                    if action == "artifacts/stop":
+                        from GalTransl.AIAssist.project_analysis import (
+                            PROJECT_ANALYSIS_JOBS,
+                        )
+
+                        self._send_json(PROJECT_ANALYSIS_JOBS.stop(project_dir))
                         return
                     if action == "artifacts/publish":
                         artifact = str(payload.get("artifact", "")).strip()

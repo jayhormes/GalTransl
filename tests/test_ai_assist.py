@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import tempfile
@@ -9,7 +10,10 @@ import orjson
 from yaml import safe_dump, safe_load
 
 from GalTransl.AIAssist.service import AIAssistService
-from GalTransl.AIAssist.project_analysis import ProjectAnalysisService
+from GalTransl.AIAssist.project_analysis import (
+    ProjectAnalysisJobManager,
+    ProjectAnalysisService,
+)
 from GalTransl.AIAssist.config import AIAssistConfigurationError
 from GalTransl.CSentense import CSentense
 from plugins.text_ai_assist_preprocess.text_ai_assist_preprocess import (
@@ -184,6 +188,97 @@ class AIAssistTests(unittest.IsolatedAsyncioTestCase):
             "text_speaker_address_check", saved_config["plugin"]["textPlugins"]
         )
 
+    async def test_project_analysis_lists_all_artifacts_while_disabled(self) -> None:
+        self.config["aiAssist"]["enabled"] = False
+        analysis = ProjectAnalysisService(
+            self.project_dir, self.config, "config.yaml"
+        )
+
+        result = analysis.list_drafts()
+
+        self.assertFalse(result["enabled"])
+        self.assertEqual(
+            [item["type"] for item in result["artifacts"]],
+            ["address", "pov", "route", "dictionary"],
+        )
+        with self.assertRaises(AIAssistConfigurationError):
+            await analysis.generate("address")
+
+    async def test_project_analysis_background_job_reports_telemetry(self) -> None:
+        manager = ProjectAnalysisJobManager()
+        started = manager.start(
+            self.project_dir, self.config, "config.yaml", "address"
+        )
+        self.assertIn(started["status"], {"pending", "running", "completed"})
+        self.assertTrue(started["job_id"])
+
+        for _ in range(200):
+            status = manager.status(self.project_dir)
+            if status["status"] in {"completed", "failed", "stopped"}:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            self.fail("project analysis job did not finish in time")
+
+        self.assertEqual(status["status"], "completed", status.get("error"))
+        self.assertEqual(status["progress_percent"], 100)
+        self.assertEqual(status["completed_units"], status["total_units"])
+        self.assertEqual(status["unit_label"], "步驟")
+        self.assertGreaterEqual(status["elapsed_seconds"], 0)
+        self.assertTrue(status["logs"])
+        self.assertEqual(status["items_found"], 1)
+
+    async def test_project_analysis_background_job_cancels_active_request(self) -> None:
+        from GalTransl.AIAssist.providers.base import register_provider
+
+        class SlowAnalysisProvider:
+            def __init__(self, config, options) -> None:
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb) -> None:
+                return None
+
+            async def generate_json(self, *, system_prompt, user_prompt, output_schema):
+                await asyncio.sleep(5)
+                return {"items": []}
+
+        register_provider("slow-analysis", SlowAnalysisProvider)
+        self.config["aiAssist"]["provider"] = "slow-analysis"
+        manager = ProjectAnalysisJobManager()
+        manager.start(self.project_dir, self.config, "config.yaml", "address")
+
+        for _ in range(100):
+            status = manager.status(self.project_dir)
+            if status.get("stage") == "等待 AI 模型回應":
+                break
+            await asyncio.sleep(0.05)
+        else:
+            self.fail("project analysis job did not reach the provider request")
+
+        requested = manager.stop(self.project_dir)
+        self.assertTrue(requested["stop_requested"])
+        for _ in range(100):
+            status = manager.status(self.project_dir)
+            if status["status"] in {"completed", "failed", "stopped"}:
+                break
+            await asyncio.sleep(0.05)
+        self.assertEqual(status["status"], "stopped", status.get("error"))
+        self.assertTrue(any("停止" in entry["message"] for entry in status["logs"]))
+        self.assertFalse(
+            os.path.isfile(
+                os.path.join(
+                    self.project_dir,
+                    "transl_cache",
+                    ".ai_assist",
+                    "drafts",
+                    "address.json",
+                )
+            )
+        )
+
     async def test_project_analysis_requires_explicit_r_release(self) -> None:
         analysis = ProjectAnalysisService(self.project_dir, self.config, "config.yaml")
         with self.assertRaises(AIAssistConfigurationError):
@@ -273,6 +368,12 @@ class AIScanTests(unittest.TestCase):
         self.assertEqual(status["status"], "completed")
         self.assertEqual(status["total_windows"], 2)
         self.assertEqual(status["failed_windows"], 0)
+        self.assertEqual(status["completed_units"], 2)
+        self.assertEqual(status["total_units"], 2)
+        self.assertEqual(status["progress_percent"], 100)
+        self.assertEqual(status["unit_label"], "窗")
+        self.assertGreaterEqual(status["units_per_minute"], 0)
+        self.assertTrue(status["logs"])
 
         results = load_scan_results(self.project_dir, self.config)
         ratings = results["ratings"]["scene.json"]
@@ -286,6 +387,50 @@ class AIScanTests(unittest.TestCase):
         self.assertEqual(terms["ありがとう"]["count"], 1)
         self.assertNotIn("凜", terms)
         self.assertNotIn("幻覺詞", terms)
+
+    def test_scan_can_stop_active_request_and_keep_partial_results(self) -> None:
+        import time
+        from GalTransl.AIAssist.providers.base import register_provider
+        from GalTransl.AIAssist.scan import ScanJobManager, load_scan_results
+
+        class SlowScanProvider(FakeScanProvider):
+            async def generate_json(self, *, system_prompt, user_prompt, output_schema):
+                await asyncio.sleep(5)
+                return await super().generate_json(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    output_schema=output_schema,
+                )
+
+        register_provider("fake-scan", FakeScanProvider)
+        initial_manager = ScanJobManager()
+        initial_manager.start(self.project_dir, self.config, "config.yaml", None)
+        initial_status = self._wait(initial_manager)
+        self.assertEqual(initial_status["status"], "completed")
+        initial_ratings = load_scan_results(self.project_dir, self.config)["ratings"]
+
+        register_provider("slow-scan", SlowScanProvider)
+        self.config["aiAssist"]["provider"] = "slow-scan"
+        manager = ScanJobManager()
+        manager.start(self.project_dir, self.config, "config.yaml", None)
+        for _ in range(100):
+            status = manager.status(self.project_dir)
+            if status.get("stage") == "分析文本視窗":
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("scan did not reach the provider request")
+
+        requested = manager.stop(self.project_dir)
+        self.assertTrue(requested["stop_requested"])
+        status = self._wait(manager)
+        self.assertEqual(status["status"], "stopped", status.get("error"))
+        self.assertEqual(status["completed_units"], 0)
+        self.assertTrue(any("取消" in entry["message"] for entry in status["logs"]))
+        self.assertEqual(
+            load_scan_results(self.project_dir, self.config)["ratings"],
+            initial_ratings,
+        )
 
     def test_scan_file_filter_matches_cache_stem(self) -> None:
         from GalTransl.AIAssist.corpus import load_project_corpus

@@ -17,6 +17,7 @@ from GalTransl.AIAssist.config import (
     load_ai_assist_config,
 )
 from GalTransl.AIAssist.corpus import load_project_corpus
+from GalTransl.AIAssist.job_status import AIAssistBackgroundJob
 from GalTransl.AIAssist.providers import create_provider
 
 
@@ -635,13 +636,13 @@ ANALYZERS: dict[str, type[ScanAnalyzer]] = {
 # ---------------------------------------------------------------------------
 
 
-class ScanJob:
+class ScanJob(AIAssistBackgroundJob):
     def __init__(self, project_dir: str, config_name: str, files: list[str] | None, mode: str) -> None:
+        super().__init__("窗")
         self.project_dir = project_dir
         self.config_name = config_name
         self.files = files
         self.mode = mode
-        self.status = "pending"
         self.total_windows = 0
         self.done_windows = 0
         self.failed_windows = 0
@@ -649,11 +650,6 @@ class ScanJob:
         self.current_file = ""
         self.provider = ""
         self.model = ""
-        self.error = ""
-        self.started_at = _utcnow_text()
-        self.finished_at = ""
-        self.stop_event = threading.Event()
-        self.lock = threading.Lock()
         self._terms: set[str] = set()
 
     def note_term(self, term: str) -> None:
@@ -661,22 +657,22 @@ class ScanJob:
             self._terms.add(canonical_term(term))
 
     def snapshot(self) -> dict[str, Any]:
+        result = super().snapshot()
         with self.lock:
-            return {
-                "status": self.status,
-                "mode": self.mode,
-                "total_windows": self.total_windows,
-                "done_windows": self.done_windows,
-                "failed_windows": self.failed_windows,
-                "r_windows": self.r_windows,
-                "current_file": self.current_file,
-                "terms_found": len(self._terms),
-                "provider": self.provider,
-                "model": self.model,
-                "error": self.error,
-                "started_at": self.started_at,
-                "finished_at": self.finished_at,
-            }
+            result.update(
+                {
+                    "mode": self.mode,
+                    "total_windows": self.total_windows,
+                    "done_windows": self.done_windows,
+                    "failed_windows": self.failed_windows,
+                    "r_windows": self.r_windows,
+                    "current_file": self.current_file,
+                    "terms_found": len(self._terms),
+                    "provider": self.provider,
+                    "model": self.model,
+                }
+            )
+        return result
 
 
 class ScanJobManager:
@@ -700,7 +696,7 @@ class ScanJobManager:
             job = self._jobs.get(self._key(project_dir))
         if job is None or job.status not in {"pending", "running"}:
             return {"status": "idle"}
-        job.stop_event.set()
+        job.request_stop()
         return job.snapshot()
 
     def start(
@@ -721,6 +717,8 @@ class ScanJobManager:
             if existing is not None and existing.status in {"pending", "running"}:
                 raise AIAssistConfigurationError("a text scan is already running for this project")
             job = ScanJob(project_dir, config_name, files, mode)
+            target = "全部來源檔" if not files else f"指定 {len(files)} 個來源檔"
+            job.add_log("info", f"準備執行文本掃描：{target}")
             self._jobs[key] = job
         thread = threading.Thread(
             target=self._execute,
@@ -735,12 +733,10 @@ class ScanJobManager:
         try:
             asyncio.run(self._run(job, project_config))
         except Exception as exc:
-            with job.lock:
-                job.status = "failed"
-                job.error = str(exc)
-                job.finished_at = _utcnow_text()
+            job.mark_failed(exc)
 
     async def _run(self, job: ScanJob, project_config: dict[str, Any]) -> None:
+        job.mark_running(total_units=0, stage="載入專案語料")
         config = load_ai_assist_config(project_config)
         if not bool(config.get("enabled", False)):
             raise AIAssistConfigurationError(
@@ -749,6 +745,7 @@ class ScanJobManager:
         section = load_scan_section(project_config)
         analyzer = ANALYZERS[job.mode](section)
         corpus = load_project_corpus(job.project_dir, job.config_name)
+        job.add_log("info", f"已載入 {len(corpus.files)} 個檔案、{len(corpus.lines)} 行原文")
         windows = build_windows(corpus.lines, analyzer.window_lines(), job.files)
         if not windows:
             raise AIAssistConfigurationError("text scan matched no source lines")
@@ -756,42 +753,86 @@ class ScanJobManager:
         scan_dir = _scan_dir(job.project_dir)
         os.makedirs(scan_dir, exist_ok=True)
         results = analyzer.load_results(scan_dir)
-        # 重扫的文件整档重置（合并语义：未扫的文件保留旧结果）
-        for filename in {window["filename"] for window in windows}:
-            analyzer.reset_file(results, filename)
 
         with job.lock:
-            job.status = "running"
             job.total_windows = len(windows)
             job.provider = str(config["provider"])
             job.model = str(config["model"])
+        job.set_progress(
+            0,
+            total_units=len(windows),
+            stage="連線 AI provider",
+            current_item=f"{job.provider} · {job.model}",
+        )
+        job.add_log("info", f"共建立 {len(windows)} 個掃描視窗")
 
         async with create_provider(config, get_provider_options(config)) as provider:
+            job.add_log("info", f"AI provider 已連線：{job.provider} · {job.model}")
+            previous_file = ""
+            reset_files: set[str] = set()
             for position, window in enumerate(windows):
                 if job.stop_event.is_set():
                     break
+                filename = str(window["filename"])
+                if filename != previous_file:
+                    previous_file = filename
+                    job.add_log("info", f"開始掃描 {filename}")
+                job.set_progress(
+                    position,
+                    stage="分析文本視窗",
+                    current_item=filename,
+                )
                 parsed: dict[str, Any] | None
                 try:
-                    parsed = await provider.generate_json(
-                        system_prompt=analyzer.system_prompt(),
-                        user_prompt="【文本】\n" + analyzer.window_text(window),
-                        output_schema=analyzer.output_schema(),
+                    request_task = asyncio.create_task(
+                        provider.generate_json(
+                            system_prompt=analyzer.system_prompt(),
+                            user_prompt="【文本】\n" + analyzer.window_text(window),
+                            output_schema=analyzer.output_schema(),
+                        )
                     )
-                except Exception:
+                    while not request_task.done():
+                        if job.stop_event.is_set():
+                            request_task.cancel()
+                            await asyncio.gather(request_task, return_exceptions=True)
+                            job.add_log("info", "目前的 AI 視窗請求已取消")
+                            break
+                        await asyncio.wait({request_task}, timeout=0.2)
+                    if job.stop_event.is_set():
+                        await asyncio.gather(request_task, return_exceptions=True)
+                        break
+                    parsed = await request_task
+                except Exception as exc:
                     parsed = None
                     with job.lock:
                         job.failed_windows += 1
+                    job.add_log("warning", f"{filename} 的第 {position + 1} 個視窗失敗：{exc}")
+                # 只有第一個視窗真的完成（或依 failClosed 產生結果）後，才清掉該檔舊結果。
+                # 因此在第一個 provider 請求期間中止，不會誤刪上一次掃描成果。
+                if filename not in reset_files:
+                    analyzer.reset_file(results, filename)
+                    reset_files.add(filename)
                 analyzer.apply_window(results, window, parsed, job)
                 with job.lock:
                     job.done_windows = position + 1
-                    job.current_file = window["filename"]
+                    job.current_file = filename
+                job.set_progress(
+                    position + 1,
+                    stage="分析文本視窗",
+                    current_item=filename,
+                )
                 if (position + 1) % PERSIST_EVERY == 0:
                     analyzer.persist(scan_dir, results, config)
+                    job.add_log("info", f"已增量保存 {position + 1} / {len(windows)} 個視窗")
 
+        job.set_progress(job.done_windows, stage="保存掃描結果", current_item="")
         analyzer.persist(scan_dir, results, config)
-        with job.lock:
-            job.status = "stopped" if job.stop_event.is_set() else "completed"
-            job.finished_at = _utcnow_text()
+        if job.stop_event.is_set():
+            job.mark_stopped("文本掃描已停止；已完成的結果已保存")
+        else:
+            job.mark_completed(
+                f"文本掃描完成：{job.done_windows} 個視窗，發現 {len(job._terms)} 個候選詞"
+            )
 
 
 SCAN_JOBS = ScanJobManager()

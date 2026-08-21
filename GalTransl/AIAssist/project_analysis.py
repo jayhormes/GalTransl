@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import json
 import os
 import re
+import threading
 from copy import deepcopy
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 import orjson
 from yaml import safe_dump, safe_load
@@ -20,6 +22,7 @@ from GalTransl.AIAssist.config import (
     load_ai_assist_config,
 )
 from GalTransl.AIAssist.corpus import CorpusLine, ProjectCorpus, load_project_corpus
+from GalTransl.AIAssist.job_status import AIAssistBackgroundJob
 from GalTransl.AIAssist.providers import create_provider
 from GalTransl.Dictionary import split_gpt_dictionary_targets
 
@@ -37,6 +40,10 @@ ARTIFACT_DESCRIPTIONS = {
     "route": "將劇本檔案分配到路線，並草擬每條路線摘要。",
     "dictionary": "抽取專名與固定搭配，草擬譯前、GPT 或譯後字典候選。",
 }
+
+
+class ProjectAnalysisStopped(Exception):
+    pass
 
 _DEFAULT_RESTRICTED_PATTERNS = (
     r"セックス|性交|性器|陰茎|膣|挿入|射精|中出し|精液|絶頂|オーガズム",
@@ -434,7 +441,6 @@ class ProjectAnalysisService:
             return None
 
     def list_drafts(self) -> dict[str, Any]:
-        self._ensure_enabled()
         artifacts = []
         for artifact in ARTIFACT_TYPES:
             draft = self._read_draft(artifact)
@@ -446,14 +452,27 @@ class ProjectAnalysisService:
                     "draft": draft,
                 }
             )
-        return {"artifacts": artifacts}
+        return {
+            "enabled": bool(self.config.get("enabled", False)),
+            "artifacts": artifacts,
+        }
 
     async def generate(
         self,
         artifact: str,
         *,
         allow_restricted: bool = False,
+        progress_callback: Callable[[int, int, str, str], None] | None = None,
+        stop_event: threading.Event | None = None,
     ) -> dict[str, Any]:
+        def report(completed: int, total: int, stage: str, current: str = "") -> None:
+            if progress_callback is not None:
+                progress_callback(completed, total, stage, current)
+
+        def ensure_not_stopped() -> None:
+            if stop_event is not None and stop_event.is_set():
+                raise ProjectAnalysisStopped("專案預分析已由使用者停止")
+
         self._ensure_enabled()
         if artifact not in ARTIFACT_TYPES:
             raise AIAssistConfigurationError(f"unsupported AI Assist artifact: {artifact}")
@@ -462,7 +481,11 @@ class ProjectAnalysisService:
             raise AIAssistConfigurationError(
                 "R-rated corpus upload is disabled by aiAssist.analysis.allowRestricted"
             )
+        ensure_not_stopped()
+        report(0, 4, "載入專案語料")
         corpus = load_project_corpus(self.project_dir, self.config_name)
+        report(1, 4, "建立分析樣本", f"{len(corpus.files)} 個檔案、{len(corpus.lines)} 行")
+        ensure_not_stopped()
         sample, restricted_count = _sample_corpus(
             corpus,
             self.analysis_config,
@@ -490,6 +513,8 @@ class ProjectAnalysisService:
             )
         if artifact == "dictionary":
             context["rule_term_candidates"] = _term_candidates(sample)
+        report(2, 4, "等待 AI 模型回應", f"{len(sample)} 行樣本")
+        ensure_not_stopped()
         system_prompt = (
             "你是 GalTransl AI Assist 的專案預分析器。這是一次性草稿階段，不得直接改檔。"
             "只根據提供的 corpus JSON 工作；所有提案都必須附上 corpus 中可核對的 filename/index 證據。"
@@ -499,16 +524,30 @@ class ProjectAnalysisService:
         async with create_provider(
             self.config, get_provider_options(self.config)
         ) as provider:
-            result = await provider.generate_json(
-                system_prompt=system_prompt,
-                user_prompt=json.dumps(context, ensure_ascii=False, separators=(",", ":")),
-                output_schema=artifact_output_schema(artifact),
+            request_task = asyncio.create_task(
+                provider.generate_json(
+                    system_prompt=system_prompt,
+                    user_prompt=json.dumps(context, ensure_ascii=False, separators=(",", ":")),
+                    output_schema=artifact_output_schema(artifact),
+                )
             )
+            while not request_task.done():
+                if stop_event is not None and stop_event.is_set():
+                    request_task.cancel()
+                    await asyncio.gather(request_task, return_exceptions=True)
+                    raise ProjectAnalysisStopped("專案預分析已由使用者停止")
+                await asyncio.wait({request_task}, timeout=0.2)
+            result = await request_task
         raw_items = result.get("items", []) if isinstance(result, dict) else []
+        candidates = raw_items[:max_items] if isinstance(raw_items, list) else []
+        total_units = 4 + len(candidates)
+        report(3, total_units, "驗證 AI 候選", f"{len(candidates)} 項")
         line_map = {(line.filename, line.index): line for line in corpus.lines}
         evidence_limit = max(1, int(self.analysis_config.get("evidencePerItem", 3)))
         items: list[dict[str, Any]] = []
-        for raw in raw_items[:max_items] if isinstance(raw_items, list) else []:
+        for position, raw in enumerate(candidates):
+            ensure_not_stopped()
+            report(3 + position, total_units, "驗證 AI 候選", f"{position + 1} / {len(candidates)}")
             if not isinstance(raw, dict):
                 continue
             value = _value_from_raw(artifact, raw)
@@ -530,6 +569,8 @@ class ProjectAnalysisService:
                 "validationErrors": errors,
             }
             items.append(item)
+        ensure_not_stopped()
+        report(3 + len(candidates), total_units, "保存預分析草稿", ARTIFACT_LABELS[artifact])
         draft = {
             "version": 1,
             "artifact": artifact,
@@ -548,6 +589,7 @@ class ProjectAnalysisService:
             "items": items,
         }
         write_json_atomic(self._draft_path(artifact), draft)
+        report(total_units, total_units, "完成", f"{len(items)} 項草稿")
         return draft
 
     def _write_csv(self, path: str, rows: list[list[Any]]) -> None:
@@ -813,3 +855,152 @@ class ProjectAnalysisService:
             "files": files,
             "draft": draft,
         }
+
+
+class ProjectAnalysisJob(AIAssistBackgroundJob):
+    def __init__(
+        self,
+        project_dir: str,
+        config_name: str,
+        artifact: str,
+        allow_restricted: bool,
+    ) -> None:
+        super().__init__("步驟")
+        self.project_dir = project_dir
+        self.config_name = config_name
+        self.artifact = artifact
+        self.allow_restricted = allow_restricted
+        self.provider = ""
+        self.model = ""
+        self.items_found = 0
+
+    def snapshot(self) -> dict[str, Any]:
+        result = super().snapshot()
+        with self.lock:
+            result.update(
+                {
+                    "artifact": self.artifact,
+                    "artifact_label": ARTIFACT_LABELS.get(self.artifact, self.artifact),
+                    "provider": self.provider,
+                    "model": self.model,
+                    "items_found": self.items_found,
+                }
+            )
+        return result
+
+
+class ProjectAnalysisJobManager:
+    def __init__(self) -> None:
+        self._jobs: dict[str, ProjectAnalysisJob] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _key(project_dir: str) -> str:
+        return os.path.normcase(os.path.abspath(project_dir))
+
+    def status(self, project_dir: str) -> dict[str, Any]:
+        with self._lock:
+            job = self._jobs.get(self._key(project_dir))
+        return job.snapshot() if job is not None else {"status": "idle"}
+
+    def stop(self, project_dir: str) -> dict[str, Any]:
+        with self._lock:
+            job = self._jobs.get(self._key(project_dir))
+        if job is None or job.status not in {"pending", "running"}:
+            return {"status": "idle"}
+        job.request_stop()
+        return job.snapshot()
+
+    def start(
+        self,
+        project_dir: str,
+        project_config: dict[str, Any],
+        config_name: str,
+        artifact: str,
+        *,
+        allow_restricted: bool = False,
+    ) -> dict[str, Any]:
+        if artifact not in ARTIFACT_TYPES:
+            raise AIAssistConfigurationError(f"unsupported AI Assist artifact: {artifact}")
+        config = load_ai_assist_config(project_config)
+        if not bool(config.get("enabled", False)):
+            raise AIAssistConfigurationError(
+                "AI Assist is disabled; enable aiAssist.enabled in the project config"
+            )
+        key = self._key(project_dir)
+        with self._lock:
+            existing = self._jobs.get(key)
+            if existing is not None and existing.status in {"pending", "running"}:
+                raise AIAssistConfigurationError(
+                    "a project analysis job is already running for this project"
+                )
+            job = ProjectAnalysisJob(
+                project_dir,
+                config_name,
+                artifact,
+                allow_restricted,
+            )
+            job.provider = str(config["provider"])
+            job.model = str(config["model"])
+            job.add_log("info", f"準備產生 {ARTIFACT_LABELS[artifact]} 草稿")
+            self._jobs[key] = job
+        thread = threading.Thread(
+            target=self._execute,
+            args=(job, project_config),
+            name="galtransl-ai-project-analysis",
+            daemon=True,
+        )
+        thread.start()
+        return job.snapshot()
+
+    def _execute(
+        self,
+        job: ProjectAnalysisJob,
+        project_config: dict[str, Any],
+    ) -> None:
+        try:
+            asyncio.run(self._run(job, project_config))
+        except ProjectAnalysisStopped as exc:
+            job.mark_stopped(str(exc))
+        except Exception as exc:
+            job.mark_failed(exc)
+
+    async def _run(
+        self,
+        job: ProjectAnalysisJob,
+        project_config: dict[str, Any],
+    ) -> None:
+        job.mark_running(total_units=4, stage="載入專案語料")
+        previous_stage = job.stage
+
+        def on_progress(completed: int, total: int, stage: str, current: str) -> None:
+            nonlocal previous_stage
+            job.set_progress(
+                completed,
+                total_units=total,
+                stage=stage,
+                current_item=current,
+            )
+            if stage != previous_stage:
+                job.add_log("info", stage + (f"：{current}" if current else ""))
+                previous_stage = stage
+
+        service = ProjectAnalysisService(
+            job.project_dir,
+            project_config,
+            job.config_name,
+        )
+        draft = await service.generate(
+            job.artifact,
+            allow_restricted=job.allow_restricted,
+            progress_callback=on_progress,
+            stop_event=job.stop_event,
+        )
+        with job.lock:
+            job.items_found = len(draft.get("items", []))
+        job.mark_completed(
+            f"{ARTIFACT_LABELS[job.artifact]}草稿已完成，共 {job.items_found} 項"
+        )
+
+
+PROJECT_ANALYSIS_JOBS = ProjectAnalysisJobManager()

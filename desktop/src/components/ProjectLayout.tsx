@@ -58,7 +58,7 @@ const TAB_MAP: { path: string; label: string }[] = [
   { path: 'dictionary', label: t('项目字典') },
   { path: 'names', label: t('人名翻译') },
   { path: 'routemap', label: t('路线图') },
-  { path: 'analysis', label: t('AI 專案預分析') },
+  { path: 'analysis', label: 'AI Assist' },
 ];
 
 /** Shared context passed to every child page */

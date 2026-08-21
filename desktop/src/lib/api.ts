@@ -355,12 +355,39 @@ export type AIAssistStatus = {
   models?: string[];
 };
 
-export type AIScanStatusValue = 'idle' | 'pending' | 'running' | 'completed' | 'stopped' | 'failed';
+export type AIAssistJobStatusValue = 'idle' | 'pending' | 'running' | 'completed' | 'stopped' | 'failed';
+
+export type AIAssistJobLog = {
+  ts: string;
+  level: 'info' | 'success' | 'warning' | 'error' | string;
+  message: string;
+};
+
+export type AIAssistJobStatus = {
+  job_id?: string;
+  status: AIAssistJobStatusValue;
+  stage?: string;
+  current_item?: string;
+  total_units?: number;
+  completed_units?: number;
+  unit_label?: string;
+  progress_percent?: number;
+  elapsed_seconds?: number;
+  units_per_second?: number;
+  units_per_minute?: number;
+  eta_seconds?: number | null;
+  stop_requested?: boolean;
+  error?: string;
+  started_at?: string;
+  finished_at?: string;
+  logs?: AIAssistJobLog[];
+  provider?: string;
+  model?: string;
+};
 
 export type AIScanMode = 'rating_vocab' | 'entity_terms';
 
-export type AIScanStatus = {
-  status: AIScanStatusValue;
+export type AIScanStatus = AIAssistJobStatus & {
   mode?: AIScanMode;
   total_windows?: number;
   done_windows?: number;
@@ -368,11 +395,6 @@ export type AIScanStatus = {
   r_windows?: number;
   current_file?: string;
   terms_found?: number;
-  provider?: string;
-  model?: string;
-  error?: string;
-  started_at?: string;
-  finished_at?: string;
 };
 
 export type AIScanTerm = {
@@ -449,7 +471,14 @@ export type AIArtifactDescriptor = {
 };
 
 export type AIArtifactListResponse = {
+  enabled?: boolean;
   artifacts: AIArtifactDescriptor[];
+};
+
+export type AIArtifactJobStatus = AIAssistJobStatus & {
+  artifact?: AIArtifactType;
+  artifact_label?: string;
+  items_found?: number;
 };
 
 export type AIArtifactPublishResponse = {
@@ -978,12 +1007,29 @@ export async function generateAIArtifact(
     allow_restricted: boolean;
   },
 ) {
-  return apiRequest<AIArtifactDraft>(
+  return apiRequest<AIArtifactJobStatus>(
     `/api/projects/${projectId}/ai-assist/artifacts/generate`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function fetchAIArtifactJobStatus(projectId: string) {
+  return apiRequest<AIArtifactJobStatus>(
+    `/api/projects/${projectId}/ai-assist/artifacts/status`,
+  );
+}
+
+export async function stopAIArtifactGeneration(projectId: string) {
+  return apiRequest<AIArtifactJobStatus>(
+    `/api/projects/${projectId}/ai-assist/artifacts/stop`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
     },
   );
 }
