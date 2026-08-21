@@ -8,6 +8,62 @@ from GalTransl.Utils import process_escape
 _CHECK_DIC_T2S = None
 
 
+def split_gpt_dictionary_targets(replace_word: str) -> list[str]:
+    """Split GPT glossary alternatives without accepting empty candidates.
+
+    ``/`` is the historical alternative separator used by GalTransl prompts.
+    A lone, leading, trailing, or doubled separator is ambiguous and must not
+    turn into ``"" in translation == True`` during glossary validation.
+    """
+
+    targets = [item.strip() for item in str(replace_word).split("/")]
+    return targets if targets and all(targets) else []
+
+
+def lint_gpt_dictionary_text(content: str) -> list[dict[str, object]]:
+    """Return deterministic lint errors for editable GPT dictionary text."""
+
+    errors: list[dict[str, object]] = []
+    seen: dict[str, tuple[str, int]] = {}
+    for line_number, raw_line in enumerate(str(content).splitlines(), start=1):
+        line = raw_line.replace("    ", "\t")
+        if not line.strip() or line.lstrip().startswith(("//", "\\\\", "#")):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 2:
+            errors.append(
+                {"line": line_number, "code": "missing_columns", "message": "缺少來源或目標欄"}
+            )
+            continue
+        source = parts[0].strip()
+        target = parts[1].strip()
+        if not source or not target:
+            errors.append(
+                {"line": line_number, "code": "empty_field", "message": "來源與目標不可為空"}
+            )
+            continue
+        if not split_gpt_dictionary_targets(target):
+            errors.append(
+                {
+                    "line": line_number,
+                    "code": "empty_alternative",
+                    "message": "目標的 / 候選分隔符產生空候選；不可單獨、連續或置於首尾",
+                }
+            )
+        previous = seen.get(source)
+        if previous and previous[0] != target:
+            errors.append(
+                {
+                    "line": line_number,
+                    "code": "conflicting_source",
+                    "message": f"來源與第 {previous[1]} 行有衝突目標",
+                }
+            )
+        else:
+            seen[source] = (target, line_number)
+    return errors
+
+
 class ifWord:
     __slots__ = ["without_flag", "startswith_flag", "endswith_flag", "word"]
 
@@ -361,8 +417,11 @@ class CGptDict:
         dic_name = path.basename(dic_path)
         dic_name = path.splitext(dic_name)[0]
         normalDic_count = 0
+        seen_targets: dict[str, str] = {
+            item.search_word: item.replace_word for item in self._dic_list
+        }
 
-        for line in dic_lines:
+        for line_number, line in enumerate(dic_lines, start=1):
             if line.startswith("\n"):
                 continue
 
@@ -380,6 +439,23 @@ class CGptDict:
 
             search_word = sp[0]
             replace_word = sp[1]
+            if not search_word.strip() or not replace_word.strip():
+                LOGGER.warning(
+                    f"GPT字典 {dic_name} 第 {line_number} 行來源或目標為空，已忽略"
+                )
+                continue
+            if not split_gpt_dictionary_targets(replace_word):
+                LOGGER.warning(
+                    f"GPT字典 {dic_name} 詞條 {search_word!r} 的 / 候選格式無效，已忽略"
+                )
+                continue
+            previous_target = seen_targets.get(search_word)
+            if previous_target is not None and previous_target != replace_word:
+                LOGGER.warning(
+                    f"GPT字典 {dic_name} 第 {line_number} 行與先前詞條 {search_word!r} 目標衝突，已忽略"
+                )
+                continue
+            seen_targets[search_word] = replace_word
             if len_sp > 2 and sp[2]:
                 note = sp[2]
             else:
@@ -480,11 +556,20 @@ class CGptDict:
             if dic.search_word not in tran.post_src:
                 continue
 
-            replace_word_list = (
-                dic.replace_word.split("/")
-                if "/" in dic.replace_word
-                else [dic.replace_word]
-            )
+            replace_word_list = split_gpt_dictionary_targets(dic.replace_word)
+            if not replace_word_list:
+                problem_list.append(
+                    f"{dic.dic_name}字典格式錯誤：{dic.search_word}---{dic.replace_word}"
+                )
+                continue
+
+            # A/B means alternatives in the glossary contract. Emitting the
+            # separator-bearing cell verbatim is not a valid choice of either.
+            if "/" in dic.replace_word and dic.replace_word in find_from_str:
+                problem_list.append(
+                    f"{dic.dic_name}候選分隔符直出：{dic.search_word}---{dic.replace_word}"
+                )
+                continue
 
             flag = False
             for replace_word in replace_word_list:
@@ -496,8 +581,16 @@ class CGptDict:
                     break
 
             if not flag:
+                raw_translation = str(getattr(tran, "pre_dst", "") or "")
+                raw_translation_s = _CHECK_DIC_T2S.convert(raw_translation)
+                raw_used = any(
+                    replace_word in raw_translation
+                    or _CHECK_DIC_T2S.convert(replace_word) in raw_translation_s
+                    for replace_word in replace_word_list
+                )
+                label = "譯後處理破壞" if raw_used else "未使用"
                 problem_list.append(
-                    f"{dic.dic_name}未使用：{dic.search_word}---{dic.replace_word}"
+                    f"{dic.dic_name}{label}：{dic.search_word}---{dic.replace_word}"
                 )
 
-        return ", ".join(problem_list)
+        return "；".join(problem_list)

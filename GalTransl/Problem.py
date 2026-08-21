@@ -2,6 +2,9 @@
 分析问题
 """
 
+import re
+import unicodedata
+
 from GalTransl.CSentense import CTransList
 from GalTransl.ConfigHelper import CProjectConfig, CProblemType
 from GalTransl.Utils import (
@@ -24,6 +27,60 @@ MONOLOGUE_MALE_HE_EXCLUDES = (
     "他日",
     "他山",
 )
+
+_FULLWIDTH_ALNUM_RE = re.compile(r"[０-９Ａ-Ｚａ-ｚ]+")
+_HALFWIDTH_ALNUM_RE = re.compile(r"[0-9A-Za-z]+")
+_FULLWIDTH_ALNUM_TABLE = str.maketrans(
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+    "０１２３４５６７８９ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ",
+)
+
+
+def _semantic_char_count(text: str) -> int:
+    return sum(1 for char in text if unicodedata.category(char)[:1] in {"L", "N"})
+
+
+def _translation_collapse_reasons(source: str, translation: str) -> list[str]:
+    source = str(source or "")
+    translation = str(translation or "")
+    if not translation.strip():
+        return ["空譯文"]
+
+    source_chars = _semantic_char_count(source)
+    target_chars = _semantic_char_count(translation)
+    reasons: list[str] = []
+    if source_chars > 0 and target_chars == 0:
+        reasons.append("僅剩符號")
+    elif source_chars >= 8 and target_chars <= 1:
+        reasons.append(f"內容過短({target_chars}/{source_chars})")
+    elif source_chars >= 16 and target_chars / max(source_chars, 1) < 0.1:
+        reasons.append(f"內容過短({target_chars}/{source_chars})")
+
+    normalized_source = unicodedata.normalize("NFKC", source).strip()
+    normalized_target = unicodedata.normalize("NFKC", translation).strip()
+    if source_chars >= 2 and normalized_source == normalized_target:
+        reasons.append("原文未翻譯")
+    return reasons
+
+
+def _width_mismatch_details(source: str, translation: str) -> list[str]:
+    """Find alphanumeric tokens preserved with a different character width."""
+
+    details: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for token in _FULLWIDTH_ALNUM_RE.findall(str(source or "")):
+        converted = unicodedata.normalize("NFKC", token)
+        pair = (token, converted)
+        if pair not in seen and token not in translation and converted in translation:
+            details.append(f"{token}→{converted}")
+            seen.add(pair)
+    for token in _HALFWIDTH_ALNUM_RE.findall(str(source or "")):
+        converted = token.translate(_FULLWIDTH_ALNUM_TABLE)
+        pair = (token, converted)
+        if pair not in seen and token not in translation and converted in translation:
+            details.append(f"{token}→{converted}")
+            seen.add(pair)
+    return details
 
 def find_problems(
     trans_list: CTransList,
@@ -51,7 +108,7 @@ def find_problems(
         post_src = tran.post_src
         pre_dst = tran.pre_dst
         post_dst = tran.post_dst
-        if pre_dst == "":
+        if pre_dst == "" and CProblemType.译文崩坏 not in find_type:
             continue
         # 人工背書行（TM-approved／已校對）不再標示問題：核可即核可
         if getattr(tran, "proofread_by", "") and "TM-approved" in tran.proofread_by:
@@ -70,6 +127,14 @@ def find_problems(
             n_symbol = projectConfig.getlbSymbol()
 
         problem_list = []
+        if CProblemType.译文崩坏 in find_type:
+            collapse_reasons = _translation_collapse_reasons(pre_src, post_dst)
+            if collapse_reasons:
+                problem_list.append(f"译文崩坏：{'、'.join(collapse_reasons)}")
+        if CProblemType.全半角不一致 in find_type:
+            width_details = _width_mismatch_details(pre_src, post_dst)
+            if width_details:
+                problem_list.append(f"全半角不一致：{'、'.join(width_details)}")
         if CProblemType.词频过高 in find_type:
             most_word, word_count = get_most_common_char(pre_dst)
             most_word_src, word_count_src = get_most_common_char(pre_src)
@@ -127,8 +192,8 @@ def find_problems(
 
                 )
         if CProblemType.字典使用 in find_type:
-            if val := gpt_dict.check_dic_use(pre_dst, tran):
-                problem_list.append(val)
+            if gpt_dict is not None and (val := gpt_dict.check_dic_use(post_dst, tran)):
+                problem_list.append(f"字典使用：{val}")
         if CProblemType.引入英文 in find_type:
             if not contains_english(post_src) and contains_english(pre_dst):
                 eng_chars = contains_english(post_dst)

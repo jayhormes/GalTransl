@@ -21,6 +21,7 @@ from GalTransl.AIAssist.config import (
 )
 from GalTransl.AIAssist.corpus import CorpusLine, ProjectCorpus, load_project_corpus
 from GalTransl.AIAssist.providers import create_provider
+from GalTransl.Dictionary import split_gpt_dictionary_targets
 
 
 ARTIFACT_TYPES = ("address", "pov", "route", "dictionary")
@@ -384,6 +385,9 @@ def _validate_value(
             errors.append("字典提案缺少來源詞或目標詞")
         if value.get("category") not in {"gpt", "pre", "post"}:
             errors.append("字典分類必須是 gpt、pre 或 post")
+        if value.get("category") == "gpt" and value.get("target"):
+            if not split_gpt_dictionary_targets(str(value["target"])):
+                errors.append("GPT 字典目標的 / 候選分隔符不可產生空候選")
         source = str(value.get("source", ""))
         if source and not any(source in line.text for line in corpus.lines):
             errors.append("字典來源詞未出現在目前輸入 corpus")

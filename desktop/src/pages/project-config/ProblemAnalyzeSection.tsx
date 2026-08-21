@@ -44,6 +44,14 @@ export function ProblemAnalyzeSection({ config, onProblemListChange, onDirty }: 
 
   const selected = useMemo(() => readProblemList(config), [config]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const widthPluginConflict = useMemo(() => {
+    if (!selectedSet.has('全半角不一致')) return false;
+    const plugin = (config?.plugin as Record<string, unknown>) || {};
+    const textPlugins = Array.isArray(plugin.textPlugins)
+      ? plugin.textPlugins.map((value) => String(value))
+      : [];
+    return textPlugins.some((name) => name.replace('(project_dir)', '') === 'text_common_full2Half');
+  }, [config, selectedSet]);
 
   // Keep entries the user already has in config even if backend doesn't list them
   // (e.g. future types or custom strings); render them at the bottom.
@@ -94,6 +102,11 @@ export function ProblemAnalyzeSection({ config, onProblemListChange, onDirty }: 
         {loadError && (
           <div className="problem-analyze-section__error">
             {t('加载后端支持的问题项失败：{0}', loadError)}
+          </div>
+        )}
+        {widthPluginConflict && (
+          <div className="problem-analyze-section__error">
+            {t('已启用全半角不一致检查，但 text_common_full2Half 会主动转换英数字宽度；请确认这是刻意的项目政策。')}
           </div>
         )}
 

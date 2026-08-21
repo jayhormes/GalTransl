@@ -34,6 +34,7 @@ def refresh_cache_entries(
         preprocess_trans_list,
     )
     from GalTransl.Problem import find_problems
+    from GalTransl.TextPluginLoader import load_text_plugins
 
     proj_config = CProjectConfig(project_dir, config_name)
     dict_cfg = proj_config.getDictCfgSection()
@@ -85,10 +86,9 @@ def refresh_cache_entries(
         if idx < len(trans_list) - 1:
             sentence.next_tran = trans_list[idx + 1]
 
-    # The cache editor historically does not initialize runtime text plugins;
-    # preserve that behavior while centralizing dictionary/problem rebuilding.
-    preprocess_trans_list(trans_list, proj_config, pre_dic, None)
-    postprocess_trans_list(trans_list, proj_config, post_dic, None)
+    text_plugins = load_text_plugins(proj_config)
+    preprocess_trans_list(trans_list, proj_config, pre_dic, text_plugins)
+    postprocess_trans_list(trans_list, proj_config, post_dic, text_plugins)
     find_problems(trans_list, proj_config, gpt_dic)
 
     for entry, sentence in zip(source_entries, trans_list):

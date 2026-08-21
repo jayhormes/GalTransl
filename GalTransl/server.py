@@ -1806,7 +1806,7 @@ def build_handler(registry: JobRegistry):
                             first = lint_errors[0]
                             self._send_json(
                                 {
-                                    "error": f"GPT dictionary line {first['line']}: {first['message']}",
+                                    "error": f"GPT 字典第 {first['line']} 行：{first['message']}",
                                     "lint_errors": lint_errors,
                                 },
                                 status=HTTPStatus.BAD_REQUEST,
@@ -2548,6 +2548,20 @@ def build_handler(registry: JobRegistry):
 
                     dict_dir = _common_dict_directory()
                     os.makedirs(dict_dir, exist_ok=True)
+                    category_map = _read_common_dict_category_map(dict_dir)
+                    category = category_map.get(filename) or _categorize_common_dict_file(filename)
+                    if category == "gpt":
+                        lint_errors = lint_gpt_dictionary_text(content)
+                        if lint_errors:
+                            first = lint_errors[0]
+                            self._send_json(
+                                {
+                                    "error": f"GPT 字典第 {first['line']} 行：{first['message']}",
+                                    "lint_errors": lint_errors,
+                                },
+                                status=HTTPStatus.BAD_REQUEST,
+                            )
+                            return
                     file_path = os.path.join(dict_dir, filename)
                     with open(file_path, "w", encoding="utf-8") as f:
                         f.write(content)

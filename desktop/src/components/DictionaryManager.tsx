@@ -470,6 +470,25 @@ export function DictionaryManager(props: DictionaryManagerProps) {
         setInfo(null);
         return;
       }
+      const seenTargets = new Map<string, { target: string; line: number }>();
+      for (const [index, row] of parsedRows.entries()) {
+        if (row.type !== 'gpt') continue;
+        const source = row.values[0]?.trim() ?? '';
+        const target = row.values[1]?.trim() ?? '';
+        const alternatives = target.split('/').map((value) => value.trim());
+        if (alternatives.some((value) => !value)) {
+          setLocalError(t('GPT字典第 {0} 行的 / 候选分隔符不可单独、连续或置于首尾', index + 1));
+          setInfo(null);
+          return;
+        }
+        const previous = seenTargets.get(source);
+        if (previous && previous.target !== target) {
+          setLocalError(t('GPT字典第 {0} 行与第 {1} 行的相同原文有冲突译文', index + 1, previous.line));
+          setInfo(null);
+          return;
+        }
+        seenTargets.set(source, { target, line: index + 1 });
+      }
     }
     setSaving(true);
     setLocalError(null);

@@ -344,6 +344,8 @@ problemAnalyze:
     - 比日文长 # 1.3x longer than Japanese
     - 字典使用 # Not following GPT dictionary requirements
     - 语言不通 # Suspected not translated to target language
+    - 译文崩坏 # Empty, symbol-only, extremely short, or untranslated output
+    - 全半角不一致 # Full-width/half-width alphanumeric form changed
 ```
 
 Currently supports finding the above problems. Some items are commented out with #, you can uncomment to enable, or add # to disable.

@@ -109,6 +109,8 @@ class CProblemType(Enum):
     语言不通 = 10
     缺控制符 = 11
     独白男他 = 12
+    译文崩坏 = 13
+    全半角不一致 = 14
 
 
 class CProjectConfig:
@@ -169,10 +171,11 @@ class CProjectConfig:
         return self.projectDir
 
     def getTextPluginList(self) -> list:
-        if "plugin" not in self.projectConfig:
+        plugin_config = self.projectConfig.get("plugin", {})
+        if not isinstance(plugin_config, dict):
             return []
-        else:
-            return self.projectConfig["plugin"]["textPlugins"]
+        value = plugin_config.get("textPlugins", [])
+        return value if isinstance(value, list) else []
 
     def getFilePlugin(self) -> str:
         if "plugin" not in self.projectConfig:
