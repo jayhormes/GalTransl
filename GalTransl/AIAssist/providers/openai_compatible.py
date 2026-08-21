@@ -12,6 +12,8 @@ from GalTransl.AIAssist.providers.base import AIAssistProvider
 
 
 def _strip_json_fence(text: str) -> str:
+    # 推理模型（本地 llama.cpp 等）常在内容前带 <think> 块，先剥除再解析
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
     match = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", text, flags=re.DOTALL)
     return match.group(1) if match else text
 

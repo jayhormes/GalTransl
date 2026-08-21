@@ -204,3 +204,116 @@ class AIAssistTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeScanProvider:
+    """text scan 用假 provider：R 判定看關鍵詞，terms 固定含一個幻覺詞。"""
+
+    def __init__(self, config, options) -> None:
+        self.config = config
+        self.options = options
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    async def status(self):
+        return {"provider": "fake-scan", "available": True}
+
+    async def generate_json(self, *, system_prompt, user_prompt, output_schema):
+        rating = "R" if "セックス" in user_prompt else "G"
+        return {"rating": rating, "terms": ["ありがとう", "凜", "幻覺詞"]}
+
+
+class AIScanTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.project_dir = self.tmp.name
+        os.makedirs(os.path.join(self.project_dir, "gt_input"), exist_ok=True)
+        self.config = project_config()
+        self.config["aiAssist"]["provider"] = "fake-scan"
+        self.config["aiAssist"]["scan"] = {"windowLines": 2}
+        with open(os.path.join(self.project_dir, "config.yaml"), "w", encoding="utf-8") as stream:
+            safe_dump(self.config, stream, allow_unicode=True, sort_keys=False)
+        with open(os.path.join(self.project_dir, "gt_input", "scene.json"), "wb") as stream:
+            stream.write(
+                orjson.dumps(
+                    [
+                        {"index": 1, "name": "凜", "message": "拓也先生、おはよう"},
+                        {"index": 2, "name": "拓也", "message": "凜、ありがとう"},
+                        {"index": 3, "message": "凜は部屋を出た"},
+                        {"index": 4, "name": "凜", "message": "セックスの話"},
+                    ]
+                )
+            )
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _wait(self, manager) -> dict:
+        import time
+
+        for _ in range(100):
+            status = manager.status(self.project_dir)
+            if status["status"] in {"completed", "failed", "stopped"}:
+                return status
+            time.sleep(0.05)
+        raise AssertionError("scan did not finish in time")
+
+    def test_scan_ratings_terms_and_hallucination_filter(self) -> None:
+        from GalTransl.AIAssist.providers.base import register_provider
+        from GalTransl.AIAssist.scan import ScanJobManager, load_scan_results
+
+        register_provider("fake-scan", FakeScanProvider)
+        manager = ScanJobManager()
+        manager.start(self.project_dir, self.config, "config.yaml", None)
+        status = self._wait(manager)
+        self.assertEqual(status["status"], "completed")
+        self.assertEqual(status["total_windows"], 2)
+        self.assertEqual(status["failed_windows"], 0)
+
+        results = load_scan_results(self.project_dir, self.config)
+        ratings = results["ratings"]["scene.json"]
+        self.assertEqual(ratings["1"], "G")
+        self.assertEqual(ratings["2"], "G")
+        self.assertEqual(ratings["3"], "R")
+        self.assertEqual(ratings["4"], "R")
+        terms = {item["term"]: item for item in results["terms"]}
+        # ありがとう 只出現在第一窗；單字詞（凜）與幻覺詞（不在原文）都被過濾
+        self.assertIn("ありがとう", terms)
+        self.assertEqual(terms["ありがとう"]["count"], 1)
+        self.assertNotIn("凜", terms)
+        self.assertNotIn("幻覺詞", terms)
+
+    def test_scan_file_filter_matches_cache_stem(self) -> None:
+        from GalTransl.AIAssist.corpus import load_project_corpus
+        from GalTransl.AIAssist.scan import build_windows
+
+        corpus = load_project_corpus(self.project_dir, "config.yaml")
+        windows = build_windows(corpus.lines, 2, ["scene.json"])
+        self.assertEqual(len(windows), 2)
+        windows = build_windows(corpus.lines, 2, ["scene.txt"])  # 去副檔名比對
+        self.assertEqual(len(windows), 2)
+        windows = build_windows(corpus.lines, 2, ["other.json"])
+        self.assertEqual(len(windows), 0)
+
+    def test_lexicon_forces_r_even_when_provider_fails(self) -> None:
+        from GalTransl.AIAssist.providers.base import register_provider
+        from GalTransl.AIAssist.scan import ScanJobManager, load_scan_results
+
+        class BrokenProvider(FakeScanProvider):
+            async def generate_json(self, *, system_prompt, user_prompt, output_schema):
+                raise RuntimeError("backend down")
+
+        register_provider("fake-scan", BrokenProvider)
+        manager = ScanJobManager()
+        manager.start(self.project_dir, self.config, "config.yaml", None)
+        status = self._wait(manager)
+        self.assertEqual(status["status"], "completed")
+        self.assertEqual(status["failed_windows"], 2)
+        results = load_scan_results(self.project_dir, self.config)
+        ratings = results["ratings"]["scene.json"]
+        # failClosed 預設 true：判不了一律 R
+        self.assertEqual(set(ratings.values()), {"R"})

@@ -55,6 +55,12 @@ aiAssist:
     evidencePerItem: 3
     allowRestricted: false # 政策 B：預設不上雲
     restrictedPatterns: []
+  scan: # 文本掃描：逐窗分級（R/G）＋語彙候補收集，結果在「快取與問題 → 掃描」
+    windowLines: 9 # 每窗行數（分級以窗為單位，窗內各行同級）
+    maxExamples: 5 # 每個語彙候補保留的例句數
+    failClosed: true # 後端呼叫失敗時保守標 R
+    useDefaultLexicon: true # 內建 R18 詞表命中即整窗強制 R
+    ratingLexicon: [] # 追加的 R 級 regex，每行一條
 
 # 插件，插件列表可在启动程序后选择show-plugs查看，或在plugins目录内查看
 plugin:
@@ -123,6 +129,8 @@ problemAnalyze:
     - 字典使用 # 没有按GPT字典要求翻译
     - 语言不通 # 疑似没有被翻译成目标语言，翻译为中文时检查是否包含非GBK字符
     - 缺控制符 # 检测译文丢失ruby或其他控制符的情况
+    - 译文崩坏 # 空译文、只剩符号、极端过短或原文照抄
+    - 全半角不一致 # 原文英数字的全角/半角形式在译文中被改变
     #- 引入英文 # 本来没有英文，译文引入了英文
     #- 比日文长严格 # 比日文长1倍以上就提醒
 

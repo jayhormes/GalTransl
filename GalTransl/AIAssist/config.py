@@ -43,6 +43,13 @@ DEFAULT_AI_ASSIST_CONFIG: dict[str, Any] = {
         "allowRestricted": False,
         "restrictedPatterns": [],
     },
+    "scan": {
+        "windowLines": 9,
+        "maxExamples": 5,
+        "failClosed": True,
+        "useDefaultLexicon": True,
+        "ratingLexicon": [],
+    },
 }
 
 

@@ -355,6 +355,38 @@ export type AIAssistStatus = {
   models?: string[];
 };
 
+export type AIScanStatusValue = 'idle' | 'pending' | 'running' | 'completed' | 'stopped' | 'failed';
+
+export type AIScanStatus = {
+  status: AIScanStatusValue;
+  total_windows?: number;
+  done_windows?: number;
+  failed_windows?: number;
+  r_windows?: number;
+  current_file?: string;
+  terms_found?: number;
+  provider?: string;
+  model?: string;
+  error?: string;
+  started_at?: string;
+  finished_at?: string;
+};
+
+export type AIScanTerm = {
+  term: string;
+  count: number;
+  files: string[];
+  examples: Array<{ filename: string; index: number }>;
+  in_dict: boolean;
+};
+
+export type AIScanResults = {
+  ratings: Record<string, Record<string, 'R' | 'G'>>;
+  ratingsMeta: { updated_at?: string; provider?: string; model?: string; windowLines?: number };
+  terms: AIScanTerm[];
+  termsMeta: { updated_at?: string; provider?: string; model?: string };
+};
+
 export type AIArtifactType = 'address' | 'pov' | 'route' | 'dictionary';
 
 export type AIArtifactEvidence = {
@@ -884,6 +916,35 @@ export async function applyAIAssistProposals(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export async function fetchAIScanStatus(projectId: string) {
+  return apiRequest<AIScanStatus>(`/api/projects/${projectId}/ai-assist/scan/status`);
+}
+
+export async function fetchAIScanResults(projectId: string, configFileName = 'config.yaml') {
+  return apiRequest<AIScanResults>(
+    `/api/projects/${projectId}/ai-assist/scan/results?config=${encodeURIComponent(configFileName)}`,
+  );
+}
+
+export async function startAIScan(
+  projectId: string,
+  payload: { config_file_name: string; files?: string[] },
+) {
+  return apiRequest<AIScanStatus>(`/api/projects/${projectId}/ai-assist/scan/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function stopAIScan(projectId: string) {
+  return apiRequest<AIScanStatus>(`/api/projects/${projectId}/ai-assist/scan/stop`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
 }
 
 export async function fetchAIArtifacts(projectId: string, configFileName = 'config.yaml') {

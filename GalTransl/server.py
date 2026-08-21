@@ -23,6 +23,7 @@ from GalTransl.AIAssist.cache_editor import refresh_cache_entries, write_json_at
 from GalTransl.AIAssist.config import AIAssistError
 from GalTransl.AIAssist.project_analysis import ProjectAnalysisService
 from GalTransl.AIAssist.service import AIAssistService
+from GalTransl.Dictionary import lint_gpt_dictionary_text
 from GalTransl.Backend.Prompts import (
     FORGAL_JSON_SYSTEM_PROMPT,
     FORGAL_JSON_TRANS_PROMPT,
@@ -432,6 +433,8 @@ _PROBLEM_TYPE_CATALOG: list[dict[str, str]] = [
     {"name": "语言不通", "description": "译文包含大量非 GBK 字符（仅对中文目标语言生效）。"},
     {"name": "缺控制符", "description": "译文缺少原文中的控制符（如 \\n、变量标记等）。"},
     {"name": "独白男他", "description": "独白（无name）译文出现'他'。"},
+    {"name": "译文崩坏", "description": "译文为空、只剩符号、极端过短或与原文完全相同。"},
+    {"name": "全半角不一致", "description": "原文英数字的全角／半角形式在最终译文中被改变。"},
 ]
 
 
@@ -969,13 +972,49 @@ def build_handler(registry: JobRegistry):
 
             # GET /api/projects/:id/ai-assist/status
             # GET /api/projects/:id/ai-assist/artifacts
+            # GET /api/projects/:id/ai-assist/scan/status
+            # GET /api/projects/:id/ai-assist/scan/results
             # POST /api/projects/:id/ai-assist/review
             # POST /api/projects/:id/ai-assist/apply
             # POST /api/projects/:id/ai-assist/artifacts/generate
             # POST /api/projects/:id/ai-assist/artifacts/publish
+            # POST /api/projects/:id/ai-assist/scan/start
+            # POST /api/projects/:id/ai-assist/scan/stop
             if sub_path.startswith("/ai-assist/"):
                 action = sub_path[len("/ai-assist/"):]
                 try:
+                    if action == "scan/status":
+                        if self.command != "GET":
+                            self._send_json(
+                                {"error": "method not allowed"},
+                                status=HTTPStatus.METHOD_NOT_ALLOWED,
+                            )
+                            return
+                        from GalTransl.AIAssist.scan import SCAN_JOBS
+
+                        self._send_json(SCAN_JOBS.status(project_dir))
+                        return
+
+                    if action == "scan/results":
+                        if self.command != "GET":
+                            self._send_json(
+                                {"error": "method not allowed"},
+                                status=HTTPStatus.METHOD_NOT_ALLOWED,
+                            )
+                            return
+                        config_name = parse_qs(urlparse(self.path).query).get(
+                            "config", ["config.yaml"]
+                        )[0]
+                        if not _is_safe_config_filename(config_name):
+                            raise ValueError("invalid config filename")
+                        project_config = _read_yaml_file(
+                            os.path.join(project_dir, config_name)
+                        )
+                        from GalTransl.AIAssist.scan import load_scan_results
+
+                        self._send_json(load_scan_results(project_dir, project_config))
+                        return
+
                     if action == "status":
                         if self.command != "GET":
                             self._send_json(
@@ -1061,6 +1100,27 @@ def build_handler(registry: JobRegistry):
                             project_dir, project_config, config_name
                         )
                         self._send_json(service.publish(artifact, items))
+                        return
+
+                    if action == "scan/start":
+                        files = payload.get("files")
+                        if files is not None and not isinstance(files, list):
+                            raise ValueError("files must be a list")
+                        from GalTransl.AIAssist.scan import SCAN_JOBS
+
+                        self._send_json(
+                            SCAN_JOBS.start(
+                                project_dir,
+                                project_config,
+                                config_name,
+                                [str(f) for f in files] if files else None,
+                            )
+                        )
+                        return
+                    if action == "scan/stop":
+                        from GalTransl.AIAssist.scan import SCAN_JOBS
+
+                        self._send_json(SCAN_JOBS.stop(project_dir))
                         return
 
                     service = AIAssistService(project_dir, project_config)
@@ -1739,6 +1799,19 @@ def build_handler(registry: JobRegistry):
                     if file_key not in listed:
                         self._send_json({"error": "dictionary file is not configured in project dictionary lists"}, status=HTTPStatus.BAD_REQUEST)
                         return
+
+                    if file_key in {str(x) for x in dict_cfg.get("gpt.dict", [])}:
+                        lint_errors = lint_gpt_dictionary_text(content)
+                        if lint_errors:
+                            first = lint_errors[0]
+                            self._send_json(
+                                {
+                                    "error": f"GPT dictionary line {first['line']}: {first['message']}",
+                                    "lint_errors": lint_errors,
+                                },
+                                status=HTTPStatus.BAD_REQUEST,
+                            )
+                            return
 
                     file_path = os.path.join(project_dir, clean_name)
                     with open(file_path, "w", encoding="utf-8") as f:
