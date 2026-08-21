@@ -401,3 +401,26 @@ def decompress_file_lzma(input_filepath, output_filepath=None):
 
 if __name__ == "__main__":
     pass
+
+
+def resolve_plugin_root() -> str:
+    """全域插件目錄的統一解析（源碼執行與 PyInstaller 打包版都要能命中）。
+
+    Runner 歷史上用 cwd 相對的 "plugins"（打包版 exe 旁）；以 __file__ 回推
+    源碼樹的寫法在凍結後會指向 bundle 內部而失效。此處依序嘗試：
+    1. 凍結時的 exe 旁 plugins/
+    2. cwd 下的 plugins/（與 Runner 行為一致）
+    3. 源碼樹根的 plugins/
+    """
+    import sys
+    from pathlib import Path
+
+    candidates = []
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "plugins")
+    candidates.append(Path.cwd() / "plugins")
+    candidates.append(Path(__file__).resolve().parents[1] / "plugins")
+    for candidate in candidates:
+        if candidate.is_dir():
+            return str(candidate)
+    return str(candidates[-1])

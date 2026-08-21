@@ -42,7 +42,10 @@ class ProjectCorpus:
 
 
 def _plugin_root() -> str:
-    return str(Path(__file__).resolve().parents[2] / "plugins")
+    # PyInstaller 打包版的 __file__ 指向 bundle 內部，必須用統一解析
+    from GalTransl.Utils import resolve_plugin_root
+
+    return resolve_plugin_root()
 
 
 def _speaker_value(value: Any) -> str | list[str]:

@@ -11,7 +11,10 @@ from GalTransl.yapsy.PluginManager import PluginManager
 
 
 def _global_plugin_root() -> str:
-    return str(Path(__file__).resolve().parents[1] / "plugins")
+    # PyInstaller 打包版的 __file__ 指向 bundle 內部，必須用統一解析
+    from GalTransl.Utils import resolve_plugin_root
+
+    return resolve_plugin_root()
 
 
 def _plugin_info_path(project_dir: str, configured_name: str) -> str:
