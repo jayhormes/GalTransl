@@ -1012,7 +1012,9 @@ def build_handler(registry: JobRegistry):
                         )
                         from GalTransl.AIAssist.scan import load_scan_results
 
-                        self._send_json(load_scan_results(project_dir, project_config))
+                        self._send_json(
+                            load_scan_results(project_dir, project_config, config_name)
+                        )
                         return
 
                     if action == "status":
@@ -1106,6 +1108,7 @@ def build_handler(registry: JobRegistry):
                         files = payload.get("files")
                         if files is not None and not isinstance(files, list):
                             raise ValueError("files must be a list")
+                        scan_mode = str(payload.get("mode", "rating_vocab")).strip() or "rating_vocab"
                         from GalTransl.AIAssist.scan import SCAN_JOBS
 
                         self._send_json(
@@ -1114,6 +1117,7 @@ def build_handler(registry: JobRegistry):
                                 project_config,
                                 config_name,
                                 [str(f) for f in files] if files else None,
+                                mode=scan_mode,
                             )
                         )
                         return

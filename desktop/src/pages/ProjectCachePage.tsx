@@ -23,6 +23,7 @@ import {
   type AIAssistReviewResponse,
   type AIScanStatus,
   type AIScanResults,
+  type AIScanMode,
   fetchAIScanStatus,
   fetchAIScanResults,
   startAIScan,
@@ -468,6 +469,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
   const [scanStatus, setScanStatus] = useState<AIScanStatus | null>(null);
   const [scanResults, setScanResults] = useState<AIScanResults | null>(null);
   const [scanBusy, setScanBusy] = useState(false);
+  const [scanMode, setScanMode] = useState<AIScanMode>('rating_vocab');
   const scanPrevStatusRef = useRef<string>('');
 
   const refreshScanStatus = useCallback(async () => {
@@ -513,7 +515,10 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
     setScanBusy(true);
     setLocalError(null);
     try {
-      const payload: { config_file_name: string; files?: string[] } = { config_file_name: configFileName };
+      const payload: { config_file_name: string; files?: string[]; mode?: AIScanMode } = {
+        config_file_name: configFileName,
+        mode: scanMode,
+      };
       if (files && files.length > 0) payload.files = files;
       setScanStatus(await startAIScan(projectId, payload));
     } catch (err) {
@@ -521,7 +526,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
     } finally {
       setScanBusy(false);
     }
-  }, [projectId, configFileName]);
+  }, [projectId, configFileName, scanMode]);
 
   const handleScanStop = useCallback(async () => {
     setScanBusy(true);
@@ -1853,6 +1858,23 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
               <div className="cache-scan-panel__hint">
                 {t('用 AI Assist 後端逐窗掃描原文：分級寫入分級表，語彙候補供入典參考。')}
               </div>
+              <div className="cache-scan-mode">
+                <button
+                  type="button"
+                  className={`cache-scan-mode__btn ${scanMode === 'rating_vocab' ? 'cache-scan-mode__btn--active' : ''}`}
+                  onClick={() => setScanMode('rating_vocab')}
+                >
+                  {t('分級＋語彙')}
+                </button>
+                <button
+                  type="button"
+                  className={`cache-scan-mode__btn ${scanMode === 'entity_terms' ? 'cache-scan-mode__btn--active' : ''}`}
+                  onClick={() => setScanMode('entity_terms')}
+                  title={t('抽取人名、地名、組織與特殊物品候補（空專案第 0 段用）')}
+                >
+                  {t('實體詞')}
+                </button>
+              </div>
               <div className="cache-scan-panel__actions">
                 <Button
                   variant="primary"
@@ -1962,7 +1984,57 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                 </>
               )}
 
-              {!scanRunning && (!scanResults || (scanResults.terms.length === 0 && scanRatingStats.totalLines === 0)) && (
+              {scanResults && scanResults.entities.length > 0 && (
+                <>
+                  <div className="cache-scan-panel__terms-header">
+                    <h4>{t('實體詞候補 ({0})', scanResults.entities.length)}</h4>
+                    <button
+                      type="button"
+                      className="cache-scan-panel__copy"
+                      onClick={() => {
+                        const text = scanResults.entities
+                          .filter((item) => !item.in_dict)
+                          .map((item) => item.term)
+                          .join('\n');
+                        void navigator.clipboard.writeText(text);
+                        setInfo(t('已複製未入典語彙'));
+                      }}
+                      title={t('複製所有未入典語彙')}
+                    >
+                      {t('複製未入典')}
+                    </button>
+                  </div>
+                  <div className="cache-scan-terms">
+                    {scanResults.entities.map((item) => {
+                      const example = item.examples[0];
+                      return (
+                        <button
+                          type="button"
+                          key={`ent-${item.canonical}`}
+                          className="cache-scan-term"
+                          onClick={() => {
+                            if (!example) return;
+                            const target = cacheFiles.find((f) => fileStem(f.name) === fileStem(example.filename));
+                            if (target) handleJumpToFile(target.name, example.index);
+                          }}
+                          title={example ? t('跳转到 {0} #{1}', example.filename, example.index) : item.term}
+                        >
+                          {item.type && (
+                            <span className={`cache-scan-term__type cache-scan-term__type--${item.type}`}>
+                              {item.type === 'person' ? t('人') : item.type === 'location' ? t('地') : item.type === 'organization' ? t('組') : t('物')}
+                            </span>
+                          )}
+                          <span className="cache-scan-term__text">{item.term}</span>
+                          <span className="cache-scan-term__count">×{item.count}</span>
+                          {item.in_dict && <span className="cache-scan-term__dict">{t('已入典')}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              {!scanRunning && (!scanResults || (scanResults.terms.length === 0 && scanResults.entities.length === 0 && scanRatingStats.totalLines === 0)) && (
                 <div className="cache-scan-panel__empty">{t('尚未掃描。需在配置的 AI Assist 區塊啟用並設定後端。')}</div>
               )}
             </div>

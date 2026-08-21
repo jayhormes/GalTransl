@@ -357,8 +357,11 @@ export type AIAssistStatus = {
 
 export type AIScanStatusValue = 'idle' | 'pending' | 'running' | 'completed' | 'stopped' | 'failed';
 
+export type AIScanMode = 'rating_vocab' | 'entity_terms';
+
 export type AIScanStatus = {
   status: AIScanStatusValue;
+  mode?: AIScanMode;
   total_windows?: number;
   done_windows?: number;
   failed_windows?: number;
@@ -374,10 +377,21 @@ export type AIScanStatus = {
 
 export type AIScanTerm = {
   term: string;
+  canonical: string;
+  surface_forms: Record<string, number>;
   count: number;
+  window_support: number;
+  contained_count: number;
   files: string[];
-  examples: Array<{ filename: string; index: number }>;
+  examples: Array<{ filename: string; index: number; start?: number; end?: number }>;
   in_dict: boolean;
+};
+
+export type AIScanEntityType = 'person' | 'location' | 'organization' | 'item';
+
+export type AIScanEntity = AIScanTerm & {
+  type: AIScanEntityType | '';
+  type_votes: Record<string, number>;
 };
 
 export type AIScanResults = {
@@ -385,6 +399,9 @@ export type AIScanResults = {
   ratingsMeta: { updated_at?: string; provider?: string; model?: string; windowLines?: number };
   terms: AIScanTerm[];
   termsMeta: { updated_at?: string; provider?: string; model?: string };
+  entities: AIScanEntity[];
+  entitiesMeta: { updated_at?: string; provider?: string; model?: string };
+  recounted: boolean;
 };
 
 export type AIArtifactType = 'address' | 'pov' | 'route' | 'dictionary';
@@ -930,7 +947,7 @@ export async function fetchAIScanResults(projectId: string, configFileName = 'co
 
 export async function startAIScan(
   projectId: string,
-  payload: { config_file_name: string; files?: string[] },
+  payload: { config_file_name: string; files?: string[]; mode?: AIScanMode },
 ) {
   return apiRequest<AIScanStatus>(`/api/projects/${projectId}/ai-assist/scan/start`, {
     method: 'POST',

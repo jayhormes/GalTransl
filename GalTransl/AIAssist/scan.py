@@ -23,6 +23,7 @@ from GalTransl.AIAssist.providers import create_provider
 SCAN_DIR = os.path.join(".ai_assist", "scan")
 RATINGS_FILE = "ratings.json"
 TERMS_FILE = "terms.json"
+ENTITIES_FILE = "entities.json"
 PERSIST_EVERY = 25
 
 # 内建 R18 词表：命中即整窗强制 R（不省模型调用——词汇收集仍需模型）。
@@ -34,7 +35,10 @@ DEFAULT_RATING_LEXICON = (
     "ぬぷ|じゅぼ|じゅぽ|ぐちゅ|ずちゅ|にちゃ|ちゅぱ"
 )
 
-SCAN_SYSTEM_PROMPT = (
+# lab10/lab12 驗證定版：rating 49-50/50；terms 召回 10/16、幻觉 0。
+# ⚠️ lab12 已否決「严格抽取契约」措辞用于本 prompt（召回掉到 7/16、幻觉 2）——
+# 严格契约只用于 ENTITY_TERMS_PROMPT（该处 9/9）。改动此 prompt 前必须重跑量尺。
+RATING_VOCAB_PROMPT = (
     "你是游戏文本扫描员。对给出的源文段落（多行）完成两件事，只输出一个 JSON：\n"
     '{"rating":"R"或"G","terms":["..."]}\n'
     "1. rating：整段是否包含 R18 性内容（性行为、性器官、体液、自慰、口交等描写，"
@@ -44,21 +48,39 @@ SCAN_SYSTEM_PROMPT = (
     "除 JSON 外不要输出任何文字。"
 )
 
+ENTITY_TERMS_PROMPT = (
+    "你是游戏文本实体词扫描员。从给出的源文段落（多行，括号内为说话者名）中抽取专有名词，"
+    "只输出一个 JSON：\n"
+    '{"terms":[{"term":"...","type":"..."}]}\n'
+    "规则：\n"
+    "1. type 只能是：person（人名）、location（地名/建筑）、organization（组织/家族/种族）、"
+    "item（特殊物品/道具）。\n"
+    "2. 只收这部作品特有的词；不收一般名词、普通物品、衣物、食品、交通工具与约定俗成的常见词。\n"
+    "3. 词语边界取最短且完整的形式：人名不含称谓、敬称、头衔与职位（如さん、様、先生）。\n"
+    "4. 只列文本中真实出现的字符串；同一个词只列一次；不确定就不要输出；没有则给空数组。\n"
+    "除 JSON 外不要输出任何文字。"
+)
+
+ENTITY_TYPES = ("person", "location", "organization", "item")
+
+# canonical key：只正规化英数字全形→半形（不做整词 NFKC，避免误伤半形假名/圈号/刻意字形）
+_ALNUM_FW2HW = str.maketrans(
+    "０１２３４５６７８９ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ"
+    "ａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ",
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+)
+
+
+def canonical_term(term: str) -> str:
+    return str(term).translate(_ALNUM_FW2HW)
+
 
 def _utcnow_text() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _scan_output_schema() -> dict[str, Any]:
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["rating", "terms"],
-        "properties": {
-            "rating": {"type": "string", "enum": ["R", "G"]},
-            "terms": {"type": "array", "items": {"type": "string"}},
-        },
-    }
+def _stem(filename: str) -> str:
+    return os.path.splitext(str(filename))[0]
 
 
 def load_scan_section(project_config: dict[str, Any]) -> dict[str, Any]:
@@ -68,6 +90,7 @@ def load_scan_section(project_config: dict[str, Any]) -> dict[str, Any]:
         section = {}
     return {
         "windowLines": max(1, min(50, int(section.get("windowLines", 9)))),
+        "entityWindowLines": max(1, min(80, int(section.get("entityWindowLines", 24)))),
         "maxExamples": max(1, min(20, int(section.get("maxExamples", 5)))),
         "failClosed": bool(section.get("failClosed", True)),
         "useDefaultLexicon": bool(section.get("useDefaultLexicon", True)),
@@ -90,10 +113,6 @@ def build_lexicon(section: dict[str, Any]) -> re.Pattern[str] | None:
         return re.compile("|".join(f"(?:{p})" for p in patterns))
     except re.error as exc:
         raise AIAssistConfigurationError(f"invalid aiAssist.scan.ratingLexicon: {exc}") from exc
-
-
-def _stem(filename: str) -> str:
-    return os.path.splitext(str(filename))[0]
 
 
 def build_windows(
@@ -119,6 +138,10 @@ def build_windows(
                     "filename": filename,
                     "indices": [line.index for line in chunk],
                     "texts": [line.text for line in chunk],
+                    "speakers": [
+                        "/".join(line.speaker) if isinstance(line.speaker, list) else (line.speaker or "")
+                        for line in chunk
+                    ],
                 }
             )
     return windows
@@ -138,6 +161,26 @@ def filter_terms(terms: Any, window_text: str) -> list[str]:
             continue
         seen.add(term)
         kept.append(term)
+    return kept
+
+
+def filter_entity_terms(terms: Any, window_text: str) -> list[dict[str, str]]:
+    """实体词版：{term, type} 结构、type 限定枚举、幻觉过滤、去重。"""
+    if not isinstance(terms, list):
+        return []
+    kept: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw in terms:
+        if not isinstance(raw, dict):
+            continue
+        term = str(raw.get("term", "")).strip()
+        etype = str(raw.get("type", "")).strip().lower()
+        if len(term) < 2 or term in seen or etype not in ENTITY_TYPES:
+            continue
+        if term not in window_text:
+            continue
+        seen.add(term)
+        kept.append({"term": term, "type": etype})
     return kept
 
 
@@ -195,63 +238,373 @@ def load_dictionary_terms(project_dir: str, project_config: dict[str, Any]) -> s
     return terms
 
 
-def load_scan_results(project_dir: str, project_config: dict[str, Any]) -> dict[str, Any]:
-    scan_dir = _scan_dir(project_dir)
-    ratings = _read_json(os.path.join(scan_dir, RATINGS_FILE)) or {}
-    terms_data = _read_json(os.path.join(scan_dir, TERMS_FILE)) or {}
-    dict_terms = load_dictionary_terms(project_dir, project_config)
+# ---------------------------------------------------------------------------
+# 全文回查：逐行最长 span 优先（KEYWORDGACHA_RESEARCH P0）
+# ---------------------------------------------------------------------------
 
-    aggregated: dict[str, dict[str, Any]] = {}
-    files_section = terms_data.get("files", {})
+
+def recount_terms(
+    corpus_lines: list[Any],
+    surfaces: set[str],
+    max_examples: int,
+) -> dict[str, dict[str, Any]]:
+    """确定性全文回查。对每个 surface form 统计：
+
+    - occurrence: 独立出现数（未被更长词的 span 覆盖）
+    - contained: 被更长词覆盖、不重复计数的出现数
+    - files / examples: 实际命中位置（filename/index/start/end）
+
+    逐行处理：长词优先占用字符区间；子词与已占用区间重叠时记 contained，
+    在其他行或非重叠位置独立出现时照常计数。
+    """
+    ordered = sorted((s for s in surfaces if s), key=len, reverse=True)
+    stats: dict[str, dict[str, Any]] = {
+        s: {"occurrence": 0, "contained": 0, "files": set(), "examples": []} for s in ordered
+    }
+    for line in corpus_lines:
+        text = line.text
+        candidates = [s for s in ordered if s in text]
+        if not candidates:
+            continue
+        occupied: list[tuple[int, int]] = []
+        for surface in candidates:  # 已按长度降序
+            start = 0
+            while True:
+                pos = text.find(surface, start)
+                if pos < 0:
+                    break
+                end = pos + len(surface)
+                bucket = stats[surface]
+                if any(pos < oe and end > os_ for os_, oe in occupied):
+                    bucket["contained"] += 1
+                else:
+                    occupied.append((pos, end))
+                    bucket["occurrence"] += 1
+                    bucket["files"].add(line.filename)
+                    if len(bucket["examples"]) < max_examples:
+                        bucket["examples"].append(
+                            {"filename": line.filename, "index": line.index, "start": pos, "end": end}
+                        )
+                start = end
+    return stats
+
+
+def _aggregate_candidates(
+    files_section: Any,
+    corpus_lines: list[Any] | None,
+    dict_terms: set[str],
+    max_examples: int,
+    with_types: bool,
+) -> list[dict[str, Any]]:
+    """把 per-file 扫描数据聚合成候选清单：canonical 合并＋全文回查＋入典标记。"""
+    window_support: dict[str, int] = {}
+    fallback_files: dict[str, set[str]] = {}
+    fallback_examples: dict[str, list[dict[str, Any]]] = {}
+    type_votes: dict[str, dict[str, int]] = {}
+    surfaces_by_canonical: dict[str, dict[str, int]] = {}
+
     if isinstance(files_section, dict):
         for filename, file_terms in files_section.items():
             if not isinstance(file_terms, dict):
                 continue
-            for term, info in file_terms.items():
+            for surface, info in file_terms.items():
                 if not isinstance(info, dict):
                     continue
-                bucket = aggregated.setdefault(
-                    term, {"term": term, "count": 0, "files": [], "examples": []}
+                key = canonical_term(surface)
+                count = int(info.get("count", 0))
+                window_support[key] = window_support.get(key, 0) + count
+                surfaces_by_canonical.setdefault(key, {})
+                surfaces_by_canonical[key][surface] = (
+                    surfaces_by_canonical[key].get(surface, 0) + count
                 )
-                bucket["count"] += int(info.get("count", 0))
-                bucket["files"].append(filename)
+                fallback_files.setdefault(key, set()).add(filename)
                 for index in info.get("examples", []):
-                    if len(bucket["examples"]) >= 8:
-                        break
-                    bucket["examples"].append({"filename": filename, "index": index})
-    terms = sorted(aggregated.values(), key=lambda item: (-item["count"], item["term"]))
-    for item in terms:
-        item["in_dict"] = item["term"] in dict_terms or any(
-            item["term"] in existing for existing in dict_terms
-        )
+                    bucket = fallback_examples.setdefault(key, [])
+                    if len(bucket) < max_examples:
+                        bucket.append({"filename": filename, "index": index})
+                if with_types:
+                    votes = type_votes.setdefault(key, {})
+                    for etype, n in (info.get("types", {}) or {}).items():
+                        votes[etype] = votes.get(etype, 0) + int(n)
+
+    all_surfaces = {s for by_surface in surfaces_by_canonical.values() for s in by_surface}
+    recounted = recount_terms(corpus_lines, all_surfaces, max_examples) if corpus_lines else None
+
+    results: list[dict[str, Any]] = []
+    for key, by_surface in surfaces_by_canonical.items():
+        display = max(by_surface, key=by_surface.get)
+        entry: dict[str, Any] = {
+            "term": display,
+            "canonical": key,
+            "surface_forms": dict(sorted(by_surface.items(), key=lambda kv: -kv[1])),
+            "window_support": window_support.get(key, 0),
+        }
+        if recounted is not None:
+            occurrence = sum(recounted[s]["occurrence"] for s in by_surface)
+            contained = sum(recounted[s]["contained"] for s in by_surface)
+            if occurrence == 0:
+                continue  # 纯残缺前缀（只以子串形式出现）：不进候选清单
+            files: set[str] = set()
+            examples: list[dict[str, Any]] = []
+            for s in sorted(by_surface, key=lambda x: -by_surface[x]):
+                files |= recounted[s]["files"]
+                for ex in recounted[s]["examples"]:
+                    if len(examples) < max_examples:
+                        examples.append(ex)
+            entry.update(
+                count=occurrence,
+                contained_count=contained,
+                files=sorted(files),
+                examples=examples,
+            )
+        else:
+            entry.update(
+                count=window_support.get(key, 0),
+                contained_count=0,
+                files=sorted(fallback_files.get(key, set())),
+                examples=fallback_examples.get(key, []),
+            )
+        entry["in_dict"] = display in dict_terms or any(display in d for d in dict_terms)
+        if with_types:
+            votes = type_votes.get(key, {})
+            entry["type"] = max(votes, key=votes.get) if votes else ""
+            entry["type_votes"] = votes
+        results.append(entry)
+    results.sort(key=lambda item: (-item["count"], item["term"]))
+    return results
+
+
+def load_scan_results(
+    project_dir: str,
+    project_config: dict[str, Any],
+    config_name: str = "config.yaml",
+) -> dict[str, Any]:
+    scan_dir = _scan_dir(project_dir)
+    ratings = _read_json(os.path.join(scan_dir, RATINGS_FILE)) or {}
+    terms_data = _read_json(os.path.join(scan_dir, TERMS_FILE)) or {}
+    entities_data = _read_json(os.path.join(scan_dir, ENTITIES_FILE)) or {}
+    dict_terms = load_dictionary_terms(project_dir, project_config)
+    try:
+        max_examples = load_scan_section(project_config)["maxExamples"]
+    except AIAssistConfigurationError:
+        max_examples = 5
+
+    corpus_lines = None
+    if terms_data.get("files") or entities_data.get("files"):
+        try:
+            corpus_lines = load_project_corpus(project_dir, config_name).lines
+        except Exception:
+            corpus_lines = None  # 回查失败时退回视窗支持数
+
+    def meta(data: dict[str, Any]) -> dict[str, Any]:
+        return {k: data.get(k) for k in ("updated_at", "provider", "model", "windowLines") if k in data}
+
     return {
         "ratings": ratings.get("files", {}),
-        "ratingsMeta": {
-            key: ratings.get(key)
-            for key in ("updated_at", "provider", "model", "windowLines")
-            if key in ratings
-        },
-        "terms": terms,
-        "termsMeta": {
-            key: terms_data.get(key)
-            for key in ("updated_at", "provider", "model")
-            if key in terms_data
-        },
+        "ratingsMeta": meta(ratings),
+        "terms": _aggregate_candidates(
+            terms_data.get("files", {}), corpus_lines, dict_terms, max_examples, with_types=False
+        ),
+        "termsMeta": meta(terms_data),
+        "entities": _aggregate_candidates(
+            entities_data.get("files", {}), corpus_lines, dict_terms, max_examples, with_types=True
+        ),
+        "entitiesMeta": meta(entities_data),
+        "recounted": corpus_lines is not None,
     }
 
 
+# ---------------------------------------------------------------------------
+# Analyzer 层：共用跑道（corpus/分窗/provider/进度/增量持久化），各自 prompt/schema/结果档
+# ---------------------------------------------------------------------------
+
+
+class ScanAnalyzer:
+    """一种扫描模式。子类定义 prompt/schema/结果档与视窗结果的落账方式。"""
+
+    name = ""
+    result_files: tuple[str, ...] = ()
+
+    def __init__(self, section: dict[str, Any]) -> None:
+        self.section = section
+
+    def window_lines(self) -> int:
+        raise NotImplementedError
+
+    def system_prompt(self) -> str:
+        raise NotImplementedError
+
+    def output_schema(self) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def window_text(self, window: dict[str, Any]) -> str:
+        return "\n".join(window["texts"])
+
+    def load_results(self, scan_dir: str) -> dict[str, dict[str, Any]]:
+        out = {}
+        for fname in self.result_files:
+            out[fname] = _read_json(os.path.join(scan_dir, fname)) or {"version": 1, "files": {}}
+            out[fname].setdefault("files", {})
+        return out
+
+    def reset_file(self, results: dict[str, dict[str, Any]], filename: str) -> None:
+        for data in results.values():
+            data["files"][filename] = {}
+
+    def apply_window(
+        self,
+        results: dict[str, dict[str, Any]],
+        window: dict[str, Any],
+        parsed: dict[str, Any] | None,
+        job: "ScanJob",
+    ) -> None:
+        """parsed=None 代表 provider 呼叫失败（fail policy 由子类决定）。"""
+        raise NotImplementedError
+
+    def persist(self, scan_dir: str, results: dict[str, dict[str, Any]], config: dict[str, Any]) -> None:
+        stamp = _utcnow_text()
+        for fname, data in results.items():
+            data["updated_at"] = stamp
+            data["provider"] = str(config["provider"])
+            data["model"] = str(config["model"])
+            data["windowLines"] = self.window_lines()
+            write_json_atomic(os.path.join(scan_dir, fname), data)
+
+
+class RatingVocabAnalyzer(ScanAnalyzer):
+    name = "rating_vocab"
+    result_files = (RATINGS_FILE, TERMS_FILE)
+
+    def __init__(self, section: dict[str, Any]) -> None:
+        super().__init__(section)
+        self.lexicon = build_lexicon(section)
+
+    def window_lines(self) -> int:
+        return int(self.section["windowLines"])
+
+    def system_prompt(self) -> str:
+        return RATING_VOCAB_PROMPT
+
+    def output_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["rating", "terms"],
+            "properties": {
+                "rating": {"type": "string", "enum": ["R", "G"]},
+                "terms": {"type": "array", "items": {"type": "string"}},
+            },
+        }
+
+    def apply_window(self, results, window, parsed, job) -> None:
+        window_text = self.window_text(window)
+        lexicon_hit = bool(self.lexicon.search(window_text)) if self.lexicon else False
+        rating = "R" if lexicon_hit else "G"
+        terms: list[str] = []
+        if parsed is not None:
+            if str(parsed.get("rating", "")).strip().upper().startswith("R"):
+                rating = "R"
+            terms = filter_terms(parsed.get("terms", []), window_text)
+        elif self.section["failClosed"] and not lexicon_hit:
+            rating = "R"  # fail-safe：判不了当 R，不外泄
+
+        filename = window["filename"]
+        file_ratings = results[RATINGS_FILE]["files"].setdefault(filename, {})
+        for index in window["indices"]:
+            file_ratings[str(index)] = rating
+        if rating == "R":
+            with job.lock:
+                job.r_windows += 1
+        file_terms = results[TERMS_FILE]["files"].setdefault(filename, {})
+        first_index = window["indices"][0] if window["indices"] else 0
+        for term in terms:
+            info = file_terms.setdefault(term, {"count": 0, "examples": []})
+            info["count"] += 1
+            if len(info["examples"]) < self.section["maxExamples"]:
+                info["examples"].append(first_index)
+            job.note_term(term)
+
+
+class EntityTermsAnalyzer(ScanAnalyzer):
+    name = "entity_terms"
+    result_files = (ENTITIES_FILE,)
+
+    def window_lines(self) -> int:
+        return int(self.section["entityWindowLines"])
+
+    def system_prompt(self) -> str:
+        return ENTITY_TERMS_PROMPT
+
+    def output_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["terms"],
+            "properties": {
+                "terms": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["term", "type"],
+                        "properties": {
+                            "term": {"type": "string"},
+                            "type": {"type": "string", "enum": list(ENTITY_TYPES)},
+                        },
+                    },
+                }
+            },
+        }
+
+    def window_text(self, window: dict[str, Any]) -> str:
+        # 说话者作为 metadata 注入 prompt 文本（不改写 corpus）：（名）台词
+        lines = []
+        for speaker, text in zip(window["speakers"], window["texts"]):
+            lines.append(f"（{speaker}）{text}" if speaker else text)
+        return "\n".join(lines)
+
+    def apply_window(self, results, window, parsed, job) -> None:
+        if parsed is None:
+            return  # 实体抽取失败没有 fail-safe 需求：跳过该窗
+        window_text = self.window_text(window)
+        entities = filter_entity_terms(parsed.get("terms", []), window_text)
+        filename = window["filename"]
+        file_terms = results[ENTITIES_FILE]["files"].setdefault(filename, {})
+        first_index = window["indices"][0] if window["indices"] else 0
+        for item in entities:
+            info = file_terms.setdefault(
+                item["term"], {"count": 0, "examples": [], "types": {}}
+            )
+            info["count"] += 1
+            info["types"][item["type"]] = info["types"].get(item["type"], 0) + 1
+            if len(info["examples"]) < self.section["maxExamples"]:
+                info["examples"].append(first_index)
+            job.note_term(item["term"])
+
+
+ANALYZERS: dict[str, type[ScanAnalyzer]] = {
+    RatingVocabAnalyzer.name: RatingVocabAnalyzer,
+    EntityTermsAnalyzer.name: EntityTermsAnalyzer,
+}
+
+
+# ---------------------------------------------------------------------------
+# Job 管理
+# ---------------------------------------------------------------------------
+
+
 class ScanJob:
-    def __init__(self, project_dir: str, config_name: str, files: list[str] | None) -> None:
+    def __init__(self, project_dir: str, config_name: str, files: list[str] | None, mode: str) -> None:
         self.project_dir = project_dir
         self.config_name = config_name
         self.files = files
+        self.mode = mode
         self.status = "pending"
         self.total_windows = 0
         self.done_windows = 0
         self.failed_windows = 0
         self.r_windows = 0
         self.current_file = ""
-        self.terms_found = 0
         self.provider = ""
         self.model = ""
         self.error = ""
@@ -259,17 +612,23 @@ class ScanJob:
         self.finished_at = ""
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
+        self._terms: set[str] = set()
+
+    def note_term(self, term: str) -> None:
+        with self.lock:
+            self._terms.add(canonical_term(term))
 
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
             return {
                 "status": self.status,
+                "mode": self.mode,
                 "total_windows": self.total_windows,
                 "done_windows": self.done_windows,
                 "failed_windows": self.failed_windows,
                 "r_windows": self.r_windows,
                 "current_file": self.current_file,
-                "terms_found": self.terms_found,
+                "terms_found": len(self._terms),
                 "provider": self.provider,
                 "model": self.model,
                 "error": self.error,
@@ -308,13 +667,18 @@ class ScanJobManager:
         project_config: dict[str, Any],
         config_name: str,
         files: list[str] | None,
+        mode: str = "rating_vocab",
     ) -> dict[str, Any]:
+        if mode not in ANALYZERS:
+            raise AIAssistConfigurationError(
+                f"unknown scan mode: {mode}; available: {', '.join(sorted(ANALYZERS))}"
+            )
         key = self._key(project_dir)
         with self._lock:
             existing = self._jobs.get(key)
             if existing is not None and existing.status in {"pending", "running"}:
                 raise AIAssistConfigurationError("a text scan is already running for this project")
-            job = ScanJob(project_dir, config_name, files)
+            job = ScanJob(project_dir, config_name, files, mode)
             self._jobs[key] = job
         thread = threading.Thread(
             target=self._execute,
@@ -341,24 +705,18 @@ class ScanJobManager:
                 "AI Assist is disabled; enable aiAssist.enabled in the project config"
             )
         section = load_scan_section(project_config)
-        lexicon = build_lexicon(section)
+        analyzer = ANALYZERS[job.mode](section)
         corpus = load_project_corpus(job.project_dir, job.config_name)
-        windows = build_windows(corpus.lines, section["windowLines"], job.files)
+        windows = build_windows(corpus.lines, analyzer.window_lines(), job.files)
         if not windows:
             raise AIAssistConfigurationError("text scan matched no source lines")
 
         scan_dir = _scan_dir(job.project_dir)
         os.makedirs(scan_dir, exist_ok=True)
-        ratings_path = os.path.join(scan_dir, RATINGS_FILE)
-        terms_path = os.path.join(scan_dir, TERMS_FILE)
-        ratings_data = _read_json(ratings_path) or {"version": 1, "files": {}}
-        terms_data = _read_json(terms_path) or {"version": 1, "files": {}}
-        ratings_files = ratings_data.setdefault("files", {})
-        terms_files = terms_data.setdefault("files", {})
+        results = analyzer.load_results(scan_dir)
         # 重扫的文件整档重置（合并语义：未扫的文件保留旧结果）
         for filename in {window["filename"] for window in windows}:
-            ratings_files[filename] = {}
-            terms_files[filename] = {}
+            analyzer.reset_file(results, filename)
 
         with job.lock:
             job.status = "running"
@@ -366,66 +724,29 @@ class ScanJobManager:
             job.provider = str(config["provider"])
             job.model = str(config["model"])
 
-        max_examples = section["maxExamples"]
-        fail_closed = section["failClosed"]
-        unique_terms: set[str] = set()
-
-        def persist() -> None:
-            stamp = _utcnow_text()
-            for data in (ratings_data, terms_data):
-                data["updated_at"] = stamp
-                data["provider"] = str(config["provider"])
-                data["model"] = str(config["model"])
-            ratings_data["windowLines"] = section["windowLines"]
-            write_json_atomic(ratings_path, ratings_data)
-            write_json_atomic(terms_path, terms_data)
-
         async with create_provider(config, get_provider_options(config)) as provider:
             for position, window in enumerate(windows):
                 if job.stop_event.is_set():
                     break
-                window_text = "\n".join(window["texts"])
-                lexicon_hit = bool(lexicon.search(window_text)) if lexicon else False
-                rating = "R" if lexicon_hit else "G"
-                terms: list[str] = []
+                parsed: dict[str, Any] | None
                 try:
-                    result = await provider.generate_json(
-                        system_prompt=SCAN_SYSTEM_PROMPT,
-                        user_prompt="【文本】\n" + window_text,
-                        output_schema=_scan_output_schema(),
+                    parsed = await provider.generate_json(
+                        system_prompt=analyzer.system_prompt(),
+                        user_prompt="【文本】\n" + analyzer.window_text(window),
+                        output_schema=analyzer.output_schema(),
                     )
-                    if str(result.get("rating", "")).strip().upper().startswith("R"):
-                        rating = "R"
-                    terms = filter_terms(result.get("terms", []), window_text)
                 except Exception:
+                    parsed = None
                     with job.lock:
                         job.failed_windows += 1
-                    if fail_closed and not lexicon_hit:
-                        rating = "R"
-
-                filename = window["filename"]
-                file_ratings = ratings_files.setdefault(filename, {})
-                for index in window["indices"]:
-                    file_ratings[str(index)] = rating
-                file_terms = terms_files.setdefault(filename, {})
-                first_index = window["indices"][0] if window["indices"] else 0
-                for term in terms:
-                    info = file_terms.setdefault(term, {"count": 0, "examples": []})
-                    info["count"] += 1
-                    if len(info["examples"]) < max_examples:
-                        info["examples"].append(first_index)
-                    unique_terms.add(term)
-
+                analyzer.apply_window(results, window, parsed, job)
                 with job.lock:
                     job.done_windows = position + 1
-                    job.current_file = filename
-                    job.terms_found = len(unique_terms)
-                    if rating == "R":
-                        job.r_windows += 1
+                    job.current_file = window["filename"]
                 if (position + 1) % PERSIST_EVERY == 0:
-                    persist()
+                    analyzer.persist(scan_dir, results, config)
 
-        persist()
+        analyzer.persist(scan_dir, results, config)
         with job.lock:
             job.status = "stopped" if job.stop_event.is_set() else "completed"
             job.finished_at = _utcnow_text()

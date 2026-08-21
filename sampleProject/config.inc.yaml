@@ -57,6 +57,7 @@ aiAssist:
     restrictedPatterns: []
   scan: # 文本掃描：逐窗分級（R/G）＋語彙候補收集，結果在「快取與問題 → 掃描」
     windowLines: 9 # 每窗行數（分級以窗為單位，窗內各行同級）
+    entityWindowLines: 24 # 實體詞模式（人名/地名/組織/物品抽取）的每窗行數
     maxExamples: 5 # 每個語彙候補保留的例句數
     failClosed: true # 後端呼叫失敗時保守標 R
     useDefaultLexicon: true # 內建 R18 詞表命中即整窗強制 R

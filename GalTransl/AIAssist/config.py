@@ -45,6 +45,7 @@ DEFAULT_AI_ASSIST_CONFIG: dict[str, Any] = {
     },
     "scan": {
         "windowLines": 9,
+        "entityWindowLines": 24,
         "maxExamples": 5,
         "failClosed": True,
         "useDefaultLexicon": True,

@@ -317,3 +317,133 @@ class AIScanTests(unittest.TestCase):
         ratings = results["ratings"]["scene.json"]
         # failClosed 預設 true：判不了一律 R
         self.assertEqual(set(ratings.values()), {"R"})
+
+
+class ScanAggregationTests(unittest.TestCase):
+    """全文回查（逐行長詞 span 優先）與 canonical 聚合的確定性單元測試。"""
+
+    class _Line:
+        def __init__(self, filename, index, text):
+            self.filename, self.index, self.text = filename, index, text
+
+    def test_recount_per_line_longest_span_first(self) -> None:
+        from GalTransl.AIAssist.scan import recount_terms
+
+        lines = [
+            self._Line("a.json", 1, "オチンチンを触る"),
+            self._Line("a.json", 2, "チンチンが痛い"),
+        ]
+        stats = recount_terms(lines, {"オチンチン", "チンチン"}, max_examples=5)
+        # 父詞在 A 行命中；子詞在 A 行被覆蓋（contained）、在 B 行獨立出現
+        self.assertEqual(stats["オチンチン"]["occurrence"], 1)
+        self.assertEqual(stats["チンチン"]["occurrence"], 1)
+        self.assertEqual(stats["チンチン"]["contained"], 1)
+        self.assertEqual(stats["チンチン"]["examples"][0]["filename"], "a.json")
+        self.assertEqual(stats["チンチン"]["examples"][0]["index"], 2)
+
+    def test_recount_drops_pure_prefix_via_aggregation(self) -> None:
+        from GalTransl.AIAssist.scan import _aggregate_candidates
+
+        lines = [self._Line("a.json", 1, "オチンチンを触る")]
+        files_section = {
+            "a.json": {
+                "オチンチン": {"count": 1, "examples": [1]},
+                "オチンチ": {"count": 1, "examples": [1]},  # 殘缺前綴：只以子串形式出現
+            }
+        }
+        out = _aggregate_candidates(files_section, lines, set(), 5, with_types=False)
+        terms = [item["term"] for item in out]
+        self.assertIn("オチンチン", terms)
+        self.assertNotIn("オチンチ", terms)
+
+    def test_canonical_merges_fullwidth_alnum_only(self) -> None:
+        from GalTransl.AIAssist.scan import _aggregate_candidates, canonical_term
+
+        self.assertEqual(canonical_term("Ｖｅｒ１"), "Ver1")
+        self.assertEqual(canonical_term("ﾊｰﾄ"), "ﾊｰﾄ")  # 半形假名不動
+        lines = [
+            self._Line("a.json", 1, "Ｖｅｒ１を起動した"),
+            self._Line("a.json", 2, "Ver1 is ready"),
+        ]
+        files_section = {
+            "a.json": {
+                "Ｖｅｒ１": {"count": 2, "examples": [1]},
+                "Ver1": {"count": 1, "examples": [2]},
+            }
+        }
+        out = _aggregate_candidates(files_section, lines, set(), 5, with_types=False)
+        self.assertEqual(len(out), 1)
+        entry = out[0]
+        self.assertEqual(entry["canonical"], "Ver1")
+        self.assertEqual(entry["term"], "Ｖｅｒ１")  # 顯示採多數 surface
+        self.assertEqual(entry["count"], 2)  # 兩行各一次真實出現
+        self.assertEqual(set(entry["surface_forms"]), {"Ｖｅｒ１", "Ver1"})
+
+
+class FakeEntityProvider:
+    def __init__(self, config, options) -> None:
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    async def status(self):
+        return {"available": True}
+
+    async def generate_json(self, *, system_prompt, user_prompt, output_schema):
+        return {"terms": [
+            {"term": "セックス学園", "type": "location"},
+            {"term": "拓也", "type": "person"},          # 只出現在說話者欄，經注入後可命中
+            {"term": "不存在的幻覺城", "type": "location"},
+            {"term": "おはよう", "type": "greeting"},     # 非法 type
+        ]}
+
+
+class AIScanEntityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.project_dir = self.tmp.name
+        os.makedirs(os.path.join(self.project_dir, "gt_input"), exist_ok=True)
+        self.config = project_config()
+        self.config["aiAssist"]["provider"] = "fake-entity"
+        self.config["aiAssist"]["scan"] = {"entityWindowLines": 4}
+        with open(os.path.join(self.project_dir, "config.yaml"), "w", encoding="utf-8") as stream:
+            safe_dump(self.config, stream, allow_unicode=True, sort_keys=False)
+        with open(os.path.join(self.project_dir, "gt_input", "scene.json"), "wb") as stream:
+            stream.write(orjson.dumps([
+                {"index": 1, "name": "拓也", "message": "セックス学園へようこそ"},
+                {"index": 2, "name": "凜", "message": "おはようございます"},
+            ]))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_entity_mode_extracts_types_and_filters(self) -> None:
+        import time
+        from GalTransl.AIAssist.providers.base import register_provider
+        from GalTransl.AIAssist.scan import ScanJobManager, load_scan_results
+
+        register_provider("fake-entity", FakeEntityProvider)
+        manager = ScanJobManager()
+        manager.start(self.project_dir, self.config, "config.yaml", None, mode="entity_terms")
+        for _ in range(100):
+            status = manager.status(self.project_dir)
+            if status["status"] in {"completed", "failed", "stopped"}:
+                break
+            time.sleep(0.05)
+        self.assertEqual(status["status"], "completed")
+        self.assertEqual(status["mode"], "entity_terms")
+
+        results = load_scan_results(self.project_dir, self.config)
+        entities = {item["term"]: item for item in results["entities"]}
+        self.assertIn("セックス学園", entities)
+        self.assertEqual(entities["セックス学園"]["type"], "location")
+        self.assertNotIn("不存在的幻覺城", entities)  # 幻覺過濾
+        self.assertNotIn("おはよう", entities)  # 非法 type
+        # 拓也 只在說話者欄出現：注入文本可命中視窗，但全文回查於 message 無出現 → 不進清單
+        self.assertNotIn("拓也", entities)
+        # rating/terms 結果不受 entity 模式影響
+        self.assertEqual(results["terms"], [])
