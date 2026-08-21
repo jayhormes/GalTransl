@@ -24,6 +24,8 @@ const zhTW: Record<string, string> = {
   "AI Assist 已儲存 {0} 筆譯前 override；下次重翻時生效": "AI Assist 已儲存 {0} 筆譯前 override；下次重翻時生效",
   "AI Assist 已套用 {0} 筆校對；略過 {1} 筆": "AI Assist 已套用 {0} 筆校對；略過 {1} 筆",
   "AI Assist 連線檢查失敗": "AI Assist 連線檢查失敗",
+  "AI 校對": "AI 校對",
+  "AI 譯前": "AI 譯前",
   "文本掃描分級：R": "文本掃描分級：R",
   "文本掃描分級：G": "文本掃描分級：G",
   "文本掃描啟動失敗": "文本掃描啟動失敗",

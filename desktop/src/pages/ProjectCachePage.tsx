@@ -1751,7 +1751,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                             }}
                             title={t('使用 AI Assist 審查並修正這類問題')}
                           >
-                            {aiReviewLoading ? '…' : 'AI修'}
+                            {aiReviewLoading ? '…' : t('AI 校對')}
                           </button>
                           <button
                             type="button"
@@ -1763,7 +1763,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
                             }}
                             title={t('使用 AI Assist 產生譯前來源 override')}
                           >
-                            AI前
+                            {t('AI 譯前')}
                           </button>
                         </div>
                         <button

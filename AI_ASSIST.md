@@ -14,8 +14,8 @@ AI Assist 是獨立於主翻譯後端的輔助層。MiniMax、Sakura 或其他�
 3. 保留 `provider: app-server`，設定希望使用的模型與 reasoning effort。
 4. 儲存設定後按「檢查已儲存設定的連線」。
 5. 到「快取與問題 → 問題」，在問題類型旁使用：
-   - `AI修`：產生校對提案。
-   - `AI前`：產生下次重翻使用的來源預處理提案。
+   - `AI 校對`：產生校對提案。
+   - `AI 譯前`：產生下次重翻使用的來源預處理提案。
 6. 檢查逐句 diff，勾選後再套用。
 
 官方 OpenAI 文件：
@@ -184,4 +184,4 @@ transl_cache/.ai_assist/drafts/
 
 結果存於 `transl_cache/.ai_assist/scan/ratings.json`（`{檔名: {行號: "R"|"G"}}`）與 `terms.json`，重掃某檔只重置該檔、其他檔結果保留。分級表可供下游軟閘門（如二審工具）決定哪些行不上雲。
 
-掃描走的是與 AI 修／AI 前相同的 provider 設定；要用本地模型（如 llama.cpp 上的小模型）做分級，把 `openai-compatible` 的 endpoint 指到本地服務再啟動掃描即可。`response_format`（JSON Schema）與純文字 JSON 解析（含 `<think>` 剝除）皆支援。
+掃描走的是與 AI 校對／AI 譯前相同的 provider 設定；要用本地模型（如 llama.cpp 上的小模型）做分級，把 `openai-compatible` 的 endpoint 指到本地服務再啟動掃描即可。`response_format`（JSON Schema）與純文字 JSON 解析（含 `<think>` 剝除）皆支援。
