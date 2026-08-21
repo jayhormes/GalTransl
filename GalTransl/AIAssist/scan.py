@@ -63,6 +63,19 @@ ENTITY_TERMS_PROMPT = (
 
 ENTITY_TYPES = ("person", "location", "organization", "item")
 
+# 结构片段防污染：候选含控制码/标记/转义片段一律拒收（它们真实存在于原文，
+# 幻觉防线挡不住）。仅匹配明确的结构形态，不误伤自然文本的 「」／・等符号。
+# 可用 aiAssist.scan.protectedPatterns 追加专案格式的 regex。
+DEFAULT_PROTECTED_PATTERNS = (
+    r"\*[0-9A-Fa-f]{2}",      # AI6WIN 类 *XX 控制码
+    r"\\[rnt]",               # 字面转义 \n \r \t
+    r"<[^<>]{1,24}>",         # HTML/ruby 类标签
+    r"\{[^{}]{1,24}\}",       # 变数占位 {name}
+    r"%[A-Za-z]",             # printf 类占位
+    r"\[[0-9A-Za-z_]{1,16}\]",  # ASCII 标记 [tag]（不含日文括号内容）
+    r"[＄$][A-Za-z0-9_]+",    # $var 类占位
+)
+
 # canonical key：只正规化英数字全形→半形（不做整词 NFKC，避免误伤半形假名/圈号/刻意字形）
 _ALNUM_FW2HW = str.maketrans(
     "０１２３４５６７８９ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ"
@@ -99,7 +112,22 @@ def load_scan_section(project_config: dict[str, Any]) -> dict[str, Any]:
         ]
         if isinstance(section.get("ratingLexicon", []), list)
         else [],
+        "protectedPatterns": [
+            str(item) for item in section.get("protectedPatterns", []) if str(item).strip()
+        ]
+        if isinstance(section.get("protectedPatterns", []), list)
+        else [],
     }
+
+
+def build_protected(section: dict[str, Any]) -> re.Pattern[str]:
+    patterns = list(DEFAULT_PROTECTED_PATTERNS) + section.get("protectedPatterns", [])
+    try:
+        return re.compile("|".join(f"(?:{p})" for p in patterns))
+    except re.error as exc:
+        raise AIAssistConfigurationError(
+            f"invalid aiAssist.scan.protectedPatterns: {exc}"
+        ) from exc
 
 
 def build_lexicon(section: dict[str, Any]) -> re.Pattern[str] | None:
@@ -147,8 +175,11 @@ def build_windows(
     return windows
 
 
-def filter_terms(terms: Any, window_text: str) -> list[str]:
-    """幻觉防线：只保留真实出现在原文窗口中的词，去重、长度 >=2。"""
+def filter_terms(
+    terms: Any, window_text: str, protected: re.Pattern[str] | None = None
+) -> list[str]:
+    """幻觉防线：只保留真实出现在原文窗口中的词，去重、长度 >=2；
+    含受保护结构片段（控制码/标记/转义）的候选一律拒收。"""
     if not isinstance(terms, list):
         return []
     kept: list[str] = []
@@ -159,13 +190,17 @@ def filter_terms(terms: Any, window_text: str) -> list[str]:
             continue
         if term not in window_text:
             continue
+        if protected is not None and protected.search(term):
+            continue
         seen.add(term)
         kept.append(term)
     return kept
 
 
-def filter_entity_terms(terms: Any, window_text: str) -> list[dict[str, str]]:
-    """实体词版：{term, type} 结构、type 限定枚举、幻觉过滤、去重。"""
+def filter_entity_terms(
+    terms: Any, window_text: str, protected: re.Pattern[str] | None = None
+) -> list[dict[str, str]]:
+    """实体词版：{term, type} 结构、type 限定枚举、幻觉过滤、结构片段拒收、去重。"""
     if not isinstance(terms, list):
         return []
     kept: list[dict[str, str]] = []
@@ -178,6 +213,8 @@ def filter_entity_terms(terms: Any, window_text: str) -> list[dict[str, str]]:
         if len(term) < 2 or term in seen or etype not in ENTITY_TYPES:
             continue
         if term not in window_text:
+            continue
+        if protected is not None and protected.search(term):
             continue
         seen.add(term)
         kept.append({"term": term, "type": etype})
@@ -478,6 +515,7 @@ class RatingVocabAnalyzer(ScanAnalyzer):
     def __init__(self, section: dict[str, Any]) -> None:
         super().__init__(section)
         self.lexicon = build_lexicon(section)
+        self.protected = build_protected(section)
 
     def window_lines(self) -> int:
         return int(self.section["windowLines"])
@@ -504,7 +542,7 @@ class RatingVocabAnalyzer(ScanAnalyzer):
         if parsed is not None:
             if str(parsed.get("rating", "")).strip().upper().startswith("R"):
                 rating = "R"
-            terms = filter_terms(parsed.get("terms", []), window_text)
+            terms = filter_terms(parsed.get("terms", []), window_text, self.protected)
         elif self.section["failClosed"] and not lexicon_hit:
             rating = "R"  # fail-safe：判不了当 R，不外泄
 
@@ -528,6 +566,10 @@ class RatingVocabAnalyzer(ScanAnalyzer):
 class EntityTermsAnalyzer(ScanAnalyzer):
     name = "entity_terms"
     result_files = (ENTITIES_FILE,)
+
+    def __init__(self, section: dict[str, Any]) -> None:
+        super().__init__(section)
+        self.protected = build_protected(section)
 
     def window_lines(self) -> int:
         return int(self.section["entityWindowLines"])
@@ -567,7 +609,7 @@ class EntityTermsAnalyzer(ScanAnalyzer):
         if parsed is None:
             return  # 实体抽取失败没有 fail-safe 需求：跳过该窗
         window_text = self.window_text(window)
-        entities = filter_entity_terms(parsed.get("terms", []), window_text)
+        entities = filter_entity_terms(parsed.get("terms", []), window_text, self.protected)
         filename = window["filename"]
         file_terms = results[ENTITIES_FILE]["files"].setdefault(filename, {})
         first_index = window["indices"][0] if window["indices"] else 0

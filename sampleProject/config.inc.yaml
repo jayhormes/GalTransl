@@ -62,6 +62,7 @@ aiAssist:
     failClosed: true # 後端呼叫失敗時保守標 R
     useDefaultLexicon: true # 內建 R18 詞表命中即整窗強制 R
     ratingLexicon: [] # 追加的 R 級 regex，每行一條
+    protectedPatterns: [] # 追加的結構片段 regex（控制碼/標記）；候補含之一律拒收
 
 # 插件，插件列表可在启动程序后选择show-plugs查看，或在plugins目录内查看
 plugin:

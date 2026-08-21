@@ -50,6 +50,7 @@ DEFAULT_AI_ASSIST_CONFIG: dict[str, Any] = {
         "failClosed": True,
         "useDefaultLexicon": True,
         "ratingLexicon": [],
+        "protectedPatterns": [],
     },
 }
 

@@ -821,6 +821,8 @@ class BaseTranslate:
                     stream_abort_requested = False
                     stream_line_buffer = ""
                     stream_completed = False
+                    degradation_reason = None
+                    degen_next_check = 256
                     try:
                         async for chunk in response:
                             # Check stop in the middle of streaming so we don't
@@ -840,6 +842,14 @@ class BaseTranslate:
                                 result = result + content_piece
                                 lastline = lastline + content_piece
                                 stream_line_buffer += content_piece
+                                # 串流退化早停：循環輸出直接中止，交給重試，不燒完 max_tokens
+                                if len(result) >= degen_next_check:
+                                    degen_next_check = len(result) + 64
+                                    from GalTransl.Degradation import detect_stream_degradation
+                                    degradation_reason = detect_stream_degradation(result)
+                                    if degradation_reason:
+                                        stream_abort_requested = True
+                                        break
                                 if stream_line_callback and "\n" in stream_line_buffer:
                                     line_parts = stream_line_buffer.split("\n")
                                     finished_lines = line_parts[:-1]
@@ -876,6 +886,10 @@ class BaseTranslate:
                                     await asyncio.wait_for(close_stream(), timeout=3.0)
                                 except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
                                     pass
+                    if degradation_reason:
+                        raise ValueError(
+                            f"stream degradation detected ({degradation_reason}), aborted early"
+                        )
                 else:
                     try:
                         result = response.choices[0].message.content

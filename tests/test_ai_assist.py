@@ -447,3 +447,33 @@ class AIScanEntityTests(unittest.TestCase):
         self.assertNotIn("拓也", entities)
         # rating/terms 結果不受 entity 模式影響
         self.assertEqual(results["terms"], [])
+
+
+class ScanProtectedFilterTests(unittest.TestCase):
+    def test_protected_fragments_rejected(self) -> None:
+        from GalTransl.AIAssist.scan import build_protected, filter_terms, filter_entity_terms
+
+        protected = build_protected({"protectedPatterns": []})
+        text = "*0Aハート<ruby>べり{name}のセリフ、ぬぷぬぷ%sと$var1"
+        kept = filter_terms(["*0Aハート", "<ruby>", "{name}", "ぬぷぬぷ", "%sと", "$var1"], text, protected)
+        self.assertEqual(kept, ["ぬぷぬぷ"])
+        ents = filter_entity_terms(
+            [{"term": "*0Aハート", "type": "item"}, {"term": "ぬぷぬぷ", "type": "item"}],
+            text, protected)
+        self.assertEqual([e["term"] for e in ents], ["ぬぷぬぷ"])
+
+    def test_protected_patterns_config_additive(self) -> None:
+        from GalTransl.AIAssist.scan import build_protected, filter_terms
+
+        protected = build_protected({"protectedPatterns": [r"＠[぀-ゟ]+"]})
+        text = "＠なまえ様の店で待つハート様"
+        kept = filter_terms(["＠なまえ様", "ハート様"], text, protected)
+        self.assertEqual(kept, ["ハート様"])
+
+    def test_natural_japanese_brackets_not_rejected(self) -> None:
+        from GalTransl.AIAssist.scan import build_protected, filter_terms
+
+        protected = build_protected({"protectedPatterns": []})
+        text = "「ぬぷぬぷ」と・される、５／７の件"
+        kept = filter_terms(["「ぬぷぬぷ」", "５／７"], text, protected)
+        self.assertEqual(kept, ["「ぬぷぬぷ」", "５／７"])
