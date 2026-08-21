@@ -1058,6 +1058,18 @@ def build_handler(registry: JobRegistry):
                         self._send_json(PROJECT_ANALYSIS_JOBS.status(project_dir))
                         return
 
+                    if action == "dict/refine/status":
+                        if self.command != "GET":
+                            self._send_json(
+                                {"error": "method not allowed"},
+                                status=HTTPStatus.METHOD_NOT_ALLOWED,
+                            )
+                            return
+                        from GalTransl.AIAssist.scan import DICT_REFINE_JOBS
+
+                        self._send_json(DICT_REFINE_JOBS.status(project_dir))
+                        return
+
                     if action == "scan/enrich/status":
                         if self.command != "GET":
                             self._send_json(
@@ -1252,6 +1264,32 @@ def build_handler(registry: JobRegistry):
                         from GalTransl.AIAssist.scan import ENRICH_JOBS
 
                         self._send_json(ENRICH_JOBS.stop(project_dir))
+                        return
+                    if action == "dict/refine/start":
+                        refine_file = str(payload.get("file", "")).strip()
+                        refine_sources = payload.get("sources")
+                        refine_fields = payload.get("fields")
+                        if refine_sources is not None and not isinstance(refine_sources, list):
+                            raise ValueError("sources must be a list")
+                        if refine_fields is not None and not isinstance(refine_fields, list):
+                            raise ValueError("fields must be a list")
+                        from GalTransl.AIAssist.scan import DICT_REFINE_JOBS
+
+                        self._send_json(
+                            DICT_REFINE_JOBS.start(
+                                project_dir,
+                                project_config,
+                                config_name,
+                                refine_file,
+                                sources=refine_sources,
+                                fields=refine_fields,
+                            )
+                        )
+                        return
+                    if action == "dict/refine/stop":
+                        from GalTransl.AIAssist.scan import DICT_REFINE_JOBS
+
+                        self._send_json(DICT_REFINE_JOBS.stop(project_dir))
                         return
 
                     service = AIAssistService(project_dir, project_config)

@@ -1083,3 +1083,288 @@ class TermEnrichManager:
 
 
 ENRICH_JOBS = TermEnrichManager()
+
+
+# ---------------------------------------------------------------------------
+# 兩階段第二段：AI 補充字典——對既有詞條用（通常較強的）當前後端精修欄位。
+# 典型流程：9B 便宜入典 → 切換 profile 到雲端 → 補充備註（可選同時修譯文）。
+# ---------------------------------------------------------------------------
+
+
+def _dict_refine_prompt(fields: set[str]) -> str:
+    if "target" in fields:
+        shape = '{"items":[{"term":"...","target":"...","note":"..."}]}'
+        extra = "2. target：给出更准确的固定译法；现有译法已正确时原样抄回。\n"
+    else:
+        shape = '{"items":[{"term":"...","note":"..."}]}'
+        extra = ""
+    return (
+        "你是游戏翻译术语表编辑。根据例句为既有词条改写指定栏位，只输出一个 JSON：\n"
+        f"{shape}\n"
+        "规则：\n"
+        "1. 备注是给翻译模型看的使用提示：词性、语域、使用场合或固定搭配，尽量精简；"
+        "不要重复译文内容，不要包含任何人称代词。\n"
+        f"{extra}"
+        "3. 每个词条恰好回传一次，term 原样抄回。\n"
+        "除 JSON 外不要输出任何文字。"
+    )
+
+
+class DictRefineJob(AIAssistBackgroundJob):
+    def __init__(self, project_dir: str, config_name: str, dict_file: str,
+                 sources: list[str] | None, fields: set[str]) -> None:
+        super().__init__("詞")
+        self.project_dir = project_dir
+        self.config_name = config_name
+        self.dict_file = dict_file
+        self.sources = sources
+        self.fields = fields
+        self.provider = ""
+        self.model = ""
+        self.updated: list[dict[str, str]] = []
+
+    def snapshot(self) -> dict[str, Any]:
+        result = super().snapshot()
+        with self.lock:
+            result.update(
+                {
+                    "provider": self.provider,
+                    "model": self.model,
+                    "dict_file": self.dict_file,
+                    "fields": sorted(self.fields),
+                    "updated_terms": list(self.updated),
+                }
+            )
+        return result
+
+
+class DictRefineManager:
+    def __init__(self) -> None:
+        self._jobs: dict[str, NoteRefineJob] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _key(project_dir: str) -> str:
+        return os.path.normcase(os.path.abspath(project_dir))
+
+    def status(self, project_dir: str) -> dict[str, Any]:
+        with self._lock:
+            job = self._jobs.get(self._key(project_dir))
+        if job is None:
+            return {"status": "idle"}
+        return job.snapshot()
+
+    def stop(self, project_dir: str) -> dict[str, Any]:
+        with self._lock:
+            job = self._jobs.get(self._key(project_dir))
+        if job is None or job.status not in {"pending", "running"}:
+            return {"status": "idle"}
+        job.request_stop()
+        return job.snapshot()
+
+    @staticmethod
+    def _resolve_dict_file(project_dir: str, project_config: dict[str, Any], dict_file: str) -> str:
+        """dict_file 必須是專案 config 已掛載的 (project_dir) 字典檔，防任意路徑寫入。"""
+        wanted = str(dict_file).replace("(project_dir)", "").lstrip("/\\").strip()
+        if not wanted or os.path.basename(wanted) != wanted:
+            raise AIAssistConfigurationError(f"invalid dictionary file: {dict_file!r}")
+        dictionary = project_config.get("dictionary", {})
+        configured: list[str] = []
+        if isinstance(dictionary, dict):
+            for key in ("gpt.dict", "preDict", "postDict"):
+                values = dictionary.get(key, [])
+                if isinstance(values, list):
+                    configured.extend(str(v) for v in values)
+        for entry in configured:
+            if entry.startswith("(project_dir)") and entry.replace("(project_dir)", "").lstrip("/\\") == wanted:
+                path = os.path.join(project_dir, wanted)
+                if os.path.isfile(path):
+                    return path
+                raise AIAssistConfigurationError(f"dictionary file not found: {wanted}")
+        raise AIAssistConfigurationError(f"dictionary file is not configured in this project: {wanted}")
+
+    def start(
+        self,
+        project_dir: str,
+        project_config: dict[str, Any],
+        config_name: str,
+        dict_file: str,
+        sources: list[str] | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        self._resolve_dict_file(project_dir, project_config, dict_file)  # 先驗證
+        cleaned_sources = None
+        if sources:
+            cleaned_sources = [str(s).strip() for s in sources if str(s).strip()]
+        field_set = {str(f).strip() for f in (fields or ["note"]) if str(f).strip() in ("note", "target")}
+        if not field_set:
+            raise AIAssistConfigurationError("fields must include note and/or target")
+        key = self._key(project_dir)
+        with self._lock:
+            existing = self._jobs.get(key)
+            if existing is not None and existing.status in {"pending", "running"}:
+                raise AIAssistConfigurationError("a dictionary refinement is already running for this project")
+            job = DictRefineJob(project_dir, config_name, dict_file, cleaned_sources, field_set)
+            job.add_log("info", f"準備 AI 補充（{'＋'.join(sorted(field_set))}）：{dict_file}")
+            self._jobs[key] = job
+        thread = threading.Thread(
+            target=self._execute, args=(job, project_config),
+            name="galtransl-ai-noterefine", daemon=True,
+        )
+        thread.start()
+        return job.snapshot()
+
+    def _execute(self, job: DictRefineJob, project_config: dict[str, Any]) -> None:
+        try:
+            asyncio.run(self._run(job, project_config))
+        except Exception as exc:
+            job.mark_failed(exc)
+
+    async def _run(self, job: DictRefineJob, project_config: dict[str, Any]) -> None:
+        job.mark_running(total_units=0, stage="讀取字典")
+        config = load_ai_assist_config(project_config)
+        if not bool(config.get("enabled", False)):
+            raise AIAssistConfigurationError(
+                "AI Assist is disabled; enable aiAssist.enabled in the project config"
+            )
+        with job.lock:
+            job.provider = str(config["provider"])
+            job.model = str(config["model"])
+        path = self._resolve_dict_file(job.project_dir, project_config, job.dict_file)
+        raw_lines = open(path, encoding="utf-8").read().splitlines()
+        entries: list[tuple[int, str, str, str]] = []  # (line_idx, src, dst, note)
+        wanted = set(job.sources) if job.sources else None
+        for idx, line in enumerate(raw_lines):
+            if not line.strip() or line.lstrip().startswith(("#", "//", "\\\\")):
+                continue
+            parts = line.split("\t")
+            src = parts[0].strip() if parts else ""
+            if len(src) < 2 or (wanted is not None and src not in wanted):
+                continue
+            entries.append((idx, src, parts[1].strip() if len(parts) > 1 else "",
+                            parts[2].strip() if len(parts) > 2 else ""))
+        if not entries:
+            raise AIAssistConfigurationError("no matching dictionary entries to refine")
+        job.set_progress(0, total_units=len(entries), stage="載入專案語料")
+        corpus = load_project_corpus(job.project_dir, job.config_name)
+        contexts: dict[str, list[str]] = {src: [] for _, src, _, _ in entries}
+        pending = set(contexts)
+        for line in corpus.lines:
+            if not pending:
+                break
+            for term in list(pending):
+                if term in line.text:
+                    contexts[term].append(line.text[:120])
+                    if len(contexts[term]) >= 3:
+                        pending.discard(term)
+
+        common = project_config.get("common", {})
+        target_language = str(common.get("language", "zh-cn")) if isinstance(common, dict) else "zh-cn"
+        updates_by_src: dict[str, dict[str, str]] = {}
+        batches = [entries[i : i + ENRICH_BATCH] for i in range(0, len(entries), ENRICH_BATCH)]
+        async with create_provider(config, get_provider_options(config)) as provider:
+            job.add_log("info", f"AI provider 已連線：{job.provider} · {job.model}")
+            done = 0
+            for batch_index, batch in enumerate(batches):
+                if job.stop_event.is_set():
+                    break
+                job.set_progress(
+                    done,
+                    stage=f"精修備註（批次 {batch_index + 1}/{len(batches)}）",
+                    current_item="、".join(src for _, src, _, _ in batch)[:40],
+                )
+                blocks = []
+                for _, src, dst, note in batch:
+                    lines = "\n".join(f"  例句：{text}" for text in contexts.get(src, []))
+                    blocks.append(f"詞條：{src}\t{dst}\n  現有備註：{note or '（無）'}\n{lines}")
+                user_prompt = f"目标语言：{target_language}\n\n" + "\n\n".join(blocks)
+                parsed: dict[str, Any] | None
+                item_props: dict[str, Any] = {
+                    "term": {"type": "string"},
+                    "note": {"type": "string"},
+                }
+                required = ["term", "note"]
+                if "target" in job.fields:
+                    item_props["target"] = {"type": "string"}
+                    required = ["term", "target", "note"]
+                request_task = asyncio.ensure_future(
+                    provider.generate_json(
+                        system_prompt=_dict_refine_prompt(job.fields),
+                        user_prompt=user_prompt,
+                        output_schema={
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["items"],
+                            "properties": {"items": {"type": "array", "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": required,
+                                "properties": item_props,
+                            }}},
+                        },
+                    )
+                )
+                try:
+                    while not request_task.done():
+                        if job.stop_event.is_set():
+                            request_task.cancel()
+                            await asyncio.gather(request_task, return_exceptions=True)
+                            break
+                        await asyncio.wait({request_task}, timeout=0.2)
+                    if job.stop_event.is_set():
+                        break
+                    parsed = await request_task
+                except Exception as exc:
+                    parsed = None
+                    job.add_log("warning", f"批次 {batch_index + 1} 失敗：{exc}")
+                if parsed is not None:
+                    requested = {src for _, src, _, _ in batch}
+                    for raw in _coerce_enrich_items(parsed):
+                        if not isinstance(raw, dict):
+                            continue
+                        term = str(raw.get("term", "")).strip()
+                        if term not in requested:
+                            continue
+                        update: dict[str, str] = {}
+                        note = str(raw.get("note", "")).strip()
+                        if "note" in job.fields and note:
+                            update["note"] = note
+                        if "target" in job.fields:
+                            target = str(raw.get("target", "")).strip()
+                            if target:
+                                update["target"] = target
+                        if update:
+                            updates_by_src[term] = update
+                done += len(batch)
+                job.set_progress(done)
+
+        # 寫回指定欄位（保留註解與空行；同 src 多行都更新）
+        changed = 0
+        for idx, src, dst, old_note in entries:
+            update = updates_by_src.get(src)
+            if update is None:
+                continue
+            new_dst = update.get("target", dst)
+            new_note = update.get("note", old_note)
+            if new_dst == dst and new_note == old_note:
+                continue
+            fields_out = [src, new_dst]
+            if new_note:
+                fields_out.append(new_note)
+            raw_lines[idx] = "\t".join(fields_out)
+            changed += 1
+            with job.lock:
+                job.updated.append({"term": src, "target": new_dst, "note": new_note})
+        if changed:
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as stream:
+                stream.write("\n".join(raw_lines).rstrip() + "\n")
+            os.replace(tmp, path)
+            job.add_log("success", f"已更新 {changed} 條 → {os.path.basename(path)}")
+        if job.stop_event.is_set():
+            job.mark_stopped(f"AI 補充已停止；已更新 {changed} 條")
+        else:
+            job.mark_completed(f"AI 補充完成：更新 {changed} 條")
+
+
+DICT_REFINE_JOBS = DictRefineManager()

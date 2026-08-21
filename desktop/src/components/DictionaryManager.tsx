@@ -44,6 +44,8 @@ type DictionaryManagerProps = {
   onSaveFile: (fileKey: string, content: string) => Promise<void>;
   onDeleteFile: (fileKey: string) => Promise<void>;
   onGenerateGptDict?: () => Promise<void>;
+  /** 每檔額外動作（如專案字典的 AI 補充）；回傳 null 表示該檔無動作 */
+  extraFileActions?: (fileKey: string) => React.ReactNode;
 };
 
 type DictContextMenuState = {
@@ -216,6 +218,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
     onSaveFile,
     onDeleteFile,
     onGenerateGptDict,
+    extraFileActions,
     title,
     description,
   } = props;
@@ -658,6 +661,7 @@ export function DictionaryManager(props: DictionaryManagerProps) {
                 description={t('{0} 条有效条目 · {1}', selectedContent?.count ?? 0, selectedContent?.path ?? '')}
                 actions={(
                   <div className="dict-panel-actions">
+                    {extraFileActions ? extraFileActions(selectedFile) : null}
                     <Button variant="secondary" onClick={() => setMode(mode === 'card' ? 'text' : 'card')}>
                       {mode === 'card' ? t('切换纯文本') : t('切换卡片')}
                     </Button>

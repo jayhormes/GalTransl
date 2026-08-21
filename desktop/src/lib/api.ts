@@ -1070,6 +1070,44 @@ export async function fetchAIScanEnrichStatus(projectId: string) {
   return apiRequest<AIScanEnrichStatus>(`/api/projects/${projectId}/ai-assist/scan/enrich/status`);
 }
 
+export type AIDictRefineField = 'note' | 'target';
+
+export type AIDictRefineStatus = AIAssistJobStatus & {
+  provider?: string;
+  model?: string;
+  dict_file?: string;
+  fields?: AIDictRefineField[];
+  updated_terms?: Array<{ term: string; target: string; note: string }>;
+};
+
+export async function startAIDictRefine(
+  projectId: string,
+  payload: {
+    config_file_name: string;
+    file: string;
+    fields?: AIDictRefineField[];
+    sources?: string[];
+  } & AIAssistProfilePayload,
+) {
+  return apiRequest<AIDictRefineStatus>(`/api/projects/${projectId}/ai-assist/dict/refine/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAIDictRefineStatus(projectId: string) {
+  return apiRequest<AIDictRefineStatus>(`/api/projects/${projectId}/ai-assist/dict/refine/status`);
+}
+
+export async function stopAIDictRefine(projectId: string) {
+  return apiRequest<AIDictRefineStatus>(`/api/projects/${projectId}/ai-assist/dict/refine/stop`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+}
+
 export async function stopAIScanEnrich(projectId: string) {
   return apiRequest<AIScanEnrichStatus>(`/api/projects/${projectId}/ai-assist/scan/enrich/stop`, {
     method: 'POST',

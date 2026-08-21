@@ -57,3 +57,31 @@
 
 /* ── 9. Custom background overrides (final) ── */
 @import './styles/custom-background.css';
+
+/* 字典管理：AI 補充控制 */
+.dict-ai-refine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 10px;
+  border-right: 1px solid var(--color-line);
+  font-size: 12px;
+}
+
+.dict-ai-refine__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dict-ai-refine__field input {
+  accent-color: var(--color-accent, #2f6feb);
+}
+
+.dict-ai-refine__status {
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}

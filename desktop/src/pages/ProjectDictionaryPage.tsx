@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ProjectPageContext } from '../components/ProjectLayout';
 import { DictionaryManager } from '../components/DictionaryManager';
+import { AIDictRefineControl } from '../components/AIDictRefine';
 import {
   type ProjectDictionaryManagerResponse,
   createProjectDictionaryFile,
@@ -166,6 +167,17 @@ export function ProjectDictionaryPage({
           file_key: fileKey,
           delete_file: true });
       }}
+      extraFileActions={(fileKey) => (
+        projectId && fileKey.startsWith('(project_dir)') ? (
+          <AIDictRefineControl
+            projectId={projectId}
+            configFileName={configFileName}
+            fileKey={fileKey}
+            onDone={() => { void loadData({ silent: true }); }}
+            onError={(message) => setError(message)}
+          />
+        ) : null
+      )}
       onGenerateGptDict={async () => {
         if (!projectId || !projectDir) {
           throw new Error(t('项目信息缺失，无法启动任务'));

@@ -1140,3 +1140,89 @@ class TermEnrichTests(unittest.TestCase):
         with open(os.path.join(self.project_dir, "config.yaml"), encoding="utf-8") as stream:
             saved = safe_load(stream)
         self.assertIn("(project_dir)AI_Assist_專案GPT字典.txt", saved["dictionary"]["gpt.dict"])
+
+
+class FakeRefineProvider:
+    def __init__(self, config, options) -> None:
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    async def status(self):
+        return {"available": True}
+
+    async def generate_json(self, *, system_prompt, user_prompt, output_schema):
+        items = []
+        for line in user_prompt.splitlines():
+            if line.startswith("詞條："):
+                term = line[len("詞條："):].split("\t")[0].strip()
+                item = {"term": term, "note": f"精修備註-{term}"}
+                if "target" in str(output_schema):
+                    item["target"] = f"新譯{term}"
+                items.append(item)
+        return {"items": items}
+
+
+class DictRefineTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.project_dir = self.tmp.name
+        os.makedirs(os.path.join(self.project_dir, "gt_input"), exist_ok=True)
+        self.config = project_config()
+        self.config["aiAssist"]["provider"] = "fake-refine"
+        self.config["dictionary"]["gpt.dict"] = ["GPT字典.txt", "(project_dir)项目GPT字典.txt"]
+        with open(os.path.join(self.project_dir, "config.yaml"), "w", encoding="utf-8") as stream:
+            safe_dump(self.config, stream, allow_unicode=True, sort_keys=False)
+        with open(os.path.join(self.project_dir, "gt_input", "scene.json"), "wb") as stream:
+            stream.write(orjson.dumps([{"index": 1, "name": "凜", "message": "ぬぷぬぷと音がした"}]))
+        with open(os.path.join(self.project_dir, "项目GPT字典.txt"), "w", encoding="utf-8") as stream:
+            stream.write("// 註解行保留\nぬぷぬぷ\t咕噗咕噗\t舊備註\n保留詞\t保留譯\t保留備註\n")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _run(self, manager, **kwargs):
+        import time
+        manager.start(self.project_dir, self.config, "config.yaml", "(project_dir)项目GPT字典.txt", **kwargs)
+        for _ in range(100):
+            status = manager.status(self.project_dir)
+            if status["status"] in {"completed", "failed", "stopped"}:
+                return status
+            time.sleep(0.05)
+        raise AssertionError("refine did not finish")
+
+    def test_refine_note_only_and_sources_filter(self) -> None:
+        from GalTransl.AIAssist.providers.base import register_provider
+        from GalTransl.AIAssist.scan import DictRefineManager
+
+        register_provider("fake-refine", FakeRefineProvider)
+        status = self._run(DictRefineManager(), sources=["ぬぷぬぷ"], fields=["note"])
+        self.assertEqual(status["status"], "completed")
+        content = open(os.path.join(self.project_dir, "项目GPT字典.txt"), encoding="utf-8").read()
+        self.assertIn("// 註解行保留", content)
+        self.assertIn("ぬぷぬぷ\t咕噗咕噗\t精修備註-ぬぷぬぷ", content)  # dst 不動、備註更新
+        self.assertIn("保留詞\t保留譯\t保留備註", content)  # sources 過濾：未選詞不動
+
+    def test_refine_target_and_note(self) -> None:
+        from GalTransl.AIAssist.providers.base import register_provider
+        from GalTransl.AIAssist.scan import DictRefineManager
+
+        register_provider("fake-refine", FakeRefineProvider)
+        status = self._run(DictRefineManager(), fields=["target", "note"])
+        self.assertEqual(status["status"], "completed")
+        content = open(os.path.join(self.project_dir, "项目GPT字典.txt"), encoding="utf-8").read()
+        self.assertIn("ぬぷぬぷ\t新譯ぬぷぬぷ\t精修備註-ぬぷぬぷ", content)
+
+    def test_unconfigured_file_rejected(self) -> None:
+        from GalTransl.AIAssist.scan import DictRefineManager
+
+        with self.assertRaises(AIAssistConfigurationError):
+            DictRefineManager().start(
+                self.project_dir, self.config, "config.yaml", "../../etc/passwd")
+        with self.assertRaises(AIAssistConfigurationError):
+            DictRefineManager().start(
+                self.project_dir, self.config, "config.yaml", "沒掛載的字典.txt")
