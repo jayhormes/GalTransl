@@ -33,6 +33,7 @@ import {
   fetchProjectProblems,
   reviewWithAIAssist,
   applyAIAssistProposals,
+  getAIAssistProfilePayload,
   fetchProjectConfig,
   getCacheBrowserFontSizePreference,
   updateProjectConfig } from '../lib/api';
@@ -1086,6 +1087,7 @@ export function ProjectCachePage({ ctx, active = true }: { ctx: ProjectPageConte
         config_file_name: configFileName,
         mode,
         selections: Array.from(unique.values()),
+        ...getAIAssistProfilePayload(projectId),
       });
       setAIReview(result);
       setSelectedAIProposals(new Set(

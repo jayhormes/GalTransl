@@ -1093,6 +1093,25 @@ def build_handler(registry: JobRegistry):
                     )
                     mode = str(payload.get("mode", "repair")).strip()
 
+                    # AI Assist 後端切換：payload 帶翻譯後端 profile（inline data 優先，
+                    # 名稱其次查全域檔）即覆蓋 aiAssist provider 為該端點
+                    ai_profile_data = payload.get("backend_profile_data")
+                    ai_profile_name = str(payload.get("backend_profile", "")).strip()
+                    if not isinstance(ai_profile_data, dict) or not ai_profile_data:
+                        ai_profile_data = None
+                        if ai_profile_name:
+                            stored = _read_backend_profiles().get("profiles", {}).get(ai_profile_name)
+                            if isinstance(stored, dict):
+                                ai_profile_data = stored
+                    if ai_profile_data:
+                        from GalTransl.AIAssist.config import (
+                            apply_backend_profile_to_ai_assist,
+                        )
+
+                        project_config = apply_backend_profile_to_ai_assist(
+                            project_config, ai_profile_data, ai_profile_name
+                        )
+
                     if action == "artifacts/generate":
                         artifact = str(payload.get("artifact", "")).strip()
                         allow_restricted = bool(payload.get("allow_restricted", False))

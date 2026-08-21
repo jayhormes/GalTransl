@@ -195,3 +195,11 @@ transl_cache/.ai_assist/drafts/
 結果存於 `transl_cache/.ai_assist/scan/` 下的 `ratings.json`（`{檔名: {行號: "R"|"G"}}`）、`terms.json` 與 `entities.json`，重掃某檔只重置該檔、其他檔結果保留。分級表可供下游軟閘門（如二審工具）決定哪些行不上雲。
 
 掃描走的是與 AI 校對／AI 譯前相同的 provider 設定；要用本地模型（如 llama.cpp 上的小模型）做分級，把 `openai-compatible` 的 endpoint 指到本地服務再啟動掃描即可。`response_format`（JSON Schema）與純文字 JSON 解析（含 `<think>` 剝除）皆支援。
+
+## AI Assist 後端切換（翻譯後端 profile 整合）
+
+AI Assist 頁頂的「AI Assist 後端」下拉可直接選用「翻譯後端設定」裡的 profile（如 MiniMax／14B／27B／9B），預分析、文本掃描與 AI 校對／AI 譯前即以該端點執行；選「依 AI Assist 設定」則沿用 aiAssist 區塊原設定（含 Codex App Server）。
+
+- 選擇按專案記憶（桌面端本地保存），請求時把 profile 內容一併帶給後端套用，不寫入專案 YAML
+- OpenAI-Compatible profile 取第一個 token 的 endpoint／token／modelName；SakuraLLM profile 取第一個 endpoint；`/v1` 與 `/chat/completions` 結尾自動正規化
+- 經 profile 覆蓋時 `responseFormat`／`sendReasoningEffort` 以相容性優先關閉（純文字 JSON 解析，含 `<think>` 剝除）；aiAssist.enabled 仍須開啟

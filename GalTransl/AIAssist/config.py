@@ -102,6 +102,74 @@ def load_ai_assist_config(project_config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
+def _normalize_openai_endpoint(endpoint: str) -> str:
+    """與翻譯後端同語意：加不加 v1 都可以；/chat/completions 結尾則去掉再補 v1。"""
+    endpoint = str(endpoint or "").strip().rstrip("/")
+    if endpoint.endswith("/chat/completions"):
+        endpoint = endpoint[: -len("/chat/completions")]
+    if endpoint and not endpoint.endswith("/v1"):
+        endpoint = endpoint + "/v1"
+    return endpoint
+
+
+def apply_backend_profile_to_ai_assist(
+    project_config: dict[str, Any],
+    profile: dict[str, Any],
+    profile_name: str = "",
+) -> dict[str, Any]:
+    """把「翻譯後端設定」的 profile（backendSpecific 形狀）套到 aiAssist provider。
+
+    讓 AI Assist 各功能可直接切換翻譯後端清單裡的端點（MiniMax/27B/9B 等）。
+    OpenAI-Compatible 取第一個 token；SakuraLLM 取第一個 endpoint。
+    覆蓋後 provider 固定為 openai-compatible；responseFormat/sendReasoningEffort
+    以相容性優先關閉（本地與混合端點都吃純文字 JSON 解析）。
+    app-server（Codex）不經 profile：選「依 AI Assist 設定」即用原設定。
+    """
+    if not isinstance(profile, dict):
+        raise AIAssistConfigurationError("backend profile must be an object")
+    endpoint = ""
+    api_key = ""
+    model = ""
+    oc = profile.get("OpenAI-Compatible")
+    if isinstance(oc, dict):
+        tokens = oc.get("tokens")
+        if isinstance(tokens, list) and tokens and isinstance(tokens[0], dict):
+            endpoint = str(tokens[0].get("endpoint", "")).strip()
+            api_key = str(tokens[0].get("token", "")).strip()
+            model = str(tokens[0].get("modelName", "")).strip()
+    if not endpoint:
+        sakura = profile.get("SakuraLLM")
+        if isinstance(sakura, dict):
+            endpoints = sakura.get("endpoints")
+            if isinstance(endpoints, list) and endpoints:
+                endpoint = str(endpoints[0] or "").strip()
+                api_key = "sakura"
+                model = str(sakura.get("rewriteModelName", "") or "").strip() or "sakura"
+    if not endpoint:
+        raise AIAssistConfigurationError(
+            f"backend profile has no usable endpoint: {profile_name or 'inline'}"
+        )
+    merged = deepcopy(project_config)
+    ai_section = merged.get("aiAssist")
+    if not isinstance(ai_section, dict):
+        ai_section = {}
+    ai_section = deepcopy(ai_section)
+    ai_section["provider"] = "openai-compatible"
+    ai_section["model"] = model or ai_section.get("model") or "default"
+    options = ai_section.setdefault("providerOptions", {})
+    if not isinstance(options, dict):
+        options = {}
+        ai_section["providerOptions"] = options
+    options["openai-compatible"] = {
+        "endpoint": _normalize_openai_endpoint(endpoint),
+        "apiKey": api_key or "local",
+        "responseFormat": False,
+        "sendReasoningEffort": False,
+    }
+    merged["aiAssist"] = ai_section
+    return merged
+
+
 def get_provider_options(config: dict[str, Any]) -> dict[str, Any]:
     options_by_provider = config.get("providerOptions", {})
     if not isinstance(options_by_provider, dict):

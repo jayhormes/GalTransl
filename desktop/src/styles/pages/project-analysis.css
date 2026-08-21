@@ -643,3 +643,24 @@
     flex-direction: column;
   }
 }
+
+/* AI Assist 後端 profile 選擇列 */
+.project-assist-profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  flex-wrap: wrap;
+}
+
+.project-assist-profile__label {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.project-assist-profile__hint {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  opacity: 0.8;
+}

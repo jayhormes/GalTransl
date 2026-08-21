@@ -8,8 +8,10 @@ import {
   fetchAIScanResults,
   fetchAIScanStatus,
   fetchProjectFiles,
+  getAIAssistProfilePayload,
   startAIScan,
   stopAIScan,
+  type AIAssistProfilePayload,
   type AIScanMode,
   type AIScanResults,
   type AIScanStatus,
@@ -109,9 +111,10 @@ export function AIAssistScanSection({ projectId, configFileName }: AIAssistScanS
     setError(null);
     setInfo(null);
     try {
-      const payload: { config_file_name: string; files?: string[]; mode: AIScanMode } = {
+      const payload: { config_file_name: string; files?: string[]; mode: AIScanMode } & AIAssistProfilePayload = {
         config_file_name: configFileName,
         mode,
+        ...getAIAssistProfilePayload(projectId),
       };
       if (files?.length) payload.files = files;
       setStatus(await startAIScan(projectId, payload));

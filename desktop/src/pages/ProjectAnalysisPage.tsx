@@ -10,11 +10,16 @@ import {
   generateAIArtifact,
   publishAIArtifact,
   stopAIArtifactGeneration,
+  getAIAssistProfile,
+  setAIAssistProfile,
+  getAIAssistProfilePayload,
+  getBackendProfileNames,
   type AIArtifactDescriptor,
   type AIArtifactDraft,
   type AIArtifactJobStatus,
   type AIArtifactType,
 } from '../lib/api';
+import { CustomSelect } from '../components/CustomSelect';
 import { normalizeError } from '../lib/errors';
 import { t } from '../lib/i18n';
 import { AIAssistScanSection } from './project-analysis/AIAssistScanSection';
@@ -68,6 +73,8 @@ function initialSelection(draft: AIArtifactDraft | null): Set<string> {
 export function ProjectAnalysisPage({ ctx }: { ctx: ProjectPageContext }) {
   const { projectId, configFileName } = ctx;
   const [activeSection, setActiveSection] = useState<'analysis' | 'scan'>('analysis');
+  const [assistProfile, setAssistProfileState] = useState<string>(() => getAIAssistProfile(projectId));
+  const profileNames = useMemo(() => getBackendProfileNames(), []);
   const [artifacts, setArtifacts] = useState<AIArtifactDescriptor[]>(defaultArtifacts);
   const [analysisEnabled, setAnalysisEnabled] = useState(true);
   const [activeType, setActiveType] = useState<AIArtifactType>('address');
@@ -176,6 +183,7 @@ export function ProjectAnalysisPage({ ctx }: { ctx: ProjectPageContext }) {
         config_file_name: configFileName,
         artifact: activeType,
         allow_restricted: allowRestricted,
+        ...getAIAssistProfilePayload(projectId),
       });
       setGenerationStatus(started);
       if (started.status === 'completed') {
@@ -244,6 +252,27 @@ export function ProjectAnalysisPage({ ctx }: { ctx: ProjectPageContext }) {
         title="AI Assist"
         description={t('集中管理一次性的專案預分析，以及可重複執行的全文文本掃描。')}
       />
+
+      <div className="project-assist-profile">
+        <span className="project-assist-profile__label">{t('AI Assist 後端')}</span>
+        <CustomSelect
+          compact
+          value={assistProfile}
+          onChange={(event) => {
+            const value = event.target.value;
+            setAIAssistProfile(projectId, value);
+            setAssistProfileState(value);
+          }}
+        >
+          <option value="">{t('依 AI Assist 設定（Codex 等）')}</option>
+          {profileNames.map((name) => (
+            <option key={name} value={name}>{name}</option>
+          ))}
+        </CustomSelect>
+        <span className="project-assist-profile__hint">
+          {t('選翻譯後端 profile 即以該端點執行預分析／掃描／AI 校對；本地端點不受 R 級限制影響')}
+        </span>
+      </div>
 
       <div className="project-assist-sections" role="tablist" aria-label="AI Assist">
         <button

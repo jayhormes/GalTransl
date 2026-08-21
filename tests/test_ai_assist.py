@@ -622,3 +622,56 @@ class ScanProtectedFilterTests(unittest.TestCase):
         text = "「ぬぷぬぷ」と・される、５／７の件"
         kept = filter_terms(["「ぬぷぬぷ」", "５／７"], text, protected)
         self.assertEqual(kept, ["「ぬぷぬぷ」", "５／７"])
+
+
+class BackendProfileMappingTests(unittest.TestCase):
+    def _base(self) -> dict:
+        return {"aiAssist": {"enabled": True, "provider": "app-server",
+                             "model": "gpt-5.6-luna", "reasoningEffort": "max"}}
+
+    def test_openai_compatible_profile_maps_endpoint_key_model(self) -> None:
+        from GalTransl.AIAssist.config import apply_backend_profile_to_ai_assist, load_ai_assist_config
+
+        profile = {"OpenAI-Compatible": {"tokens": [
+            {"token": "sk-abc", "endpoint": "https://api.minimax.io", "modelName": "MiniMax-M3"}]}}
+        merged = apply_backend_profile_to_ai_assist(self._base(), profile, "minimax")
+        config = load_ai_assist_config(merged)
+        self.assertEqual(config["provider"], "openai-compatible")
+        self.assertEqual(config["model"], "MiniMax-M3")
+        options = config["providerOptions"]["openai-compatible"]
+        self.assertEqual(options["endpoint"], "https://api.minimax.io/v1")
+        self.assertEqual(options["apiKey"], "sk-abc")
+        self.assertFalse(options["responseFormat"])
+        self.assertFalse(options["sendReasoningEffort"])
+
+    def test_chat_completions_suffix_normalized(self) -> None:
+        from GalTransl.AIAssist.config import _normalize_openai_endpoint
+
+        self.assertEqual(_normalize_openai_endpoint("http://x/v1/chat/completions"), "http://x/v1")
+        self.assertEqual(_normalize_openai_endpoint("http://127.0.0.1:8080"), "http://127.0.0.1:8080/v1")
+        self.assertEqual(_normalize_openai_endpoint("http://127.0.0.1:8080/v1/"), "http://127.0.0.1:8080/v1")
+
+    def test_sakura_profile_fallback(self) -> None:
+        from GalTransl.AIAssist.config import apply_backend_profile_to_ai_assist, load_ai_assist_config
+
+        profile = {"SakuraLLM": {"endpoints": ["http://192.168.1.109:8081"], "rewriteModelName": ""}}
+        merged = apply_backend_profile_to_ai_assist(self._base(), profile, "14B")
+        config = load_ai_assist_config(merged)
+        options = config["providerOptions"]["openai-compatible"]
+        self.assertEqual(options["endpoint"], "http://192.168.1.109:8081/v1")
+        self.assertEqual(config["model"], "sakura")
+
+    def test_profile_without_endpoint_rejected(self) -> None:
+        from GalTransl.AIAssist.config import apply_backend_profile_to_ai_assist
+
+        with self.assertRaises(AIAssistConfigurationError):
+            apply_backend_profile_to_ai_assist(self._base(), {"OpenAI-Compatible": {"tokens": []}}, "空")
+
+    def test_original_config_not_mutated(self) -> None:
+        from GalTransl.AIAssist.config import apply_backend_profile_to_ai_assist
+
+        base = self._base()
+        profile = {"OpenAI-Compatible": {"tokens": [
+            {"token": "k", "endpoint": "http://127.0.0.1:8080", "modelName": "q"}]}}
+        apply_backend_profile_to_ai_assist(base, profile, "9B")
+        self.assertEqual(base["aiAssist"]["provider"], "app-server")

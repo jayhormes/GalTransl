@@ -928,13 +928,54 @@ export async function fetchAIAssistStatus(projectId: string, configFileName = 'c
   );
 }
 
+export type AIAssistProfilePayload = {
+  backend_profile?: string;
+  backend_profile_data?: Record<string, unknown>;
+};
+
+const AI_ASSIST_PROFILE_KEY_PREFIX = 'galtransl-ai-assist-profile:';
+
+/** AI Assist 後端選擇（獨立於翻譯用的選擇，per-project 記憶）。空字串＝依 AI Assist 設定。 */
+export function getAIAssistProfile(projectDir: string): string {
+  try {
+    return localStorage.getItem(AI_ASSIST_PROFILE_KEY_PREFIX + projectDir) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAIAssistProfile(projectDir: string, name: string): void {
+  try {
+    if (name) {
+      localStorage.setItem(AI_ASSIST_PROFILE_KEY_PREFIX + projectDir, name);
+    } else {
+      localStorage.removeItem(AI_ASSIST_PROFILE_KEY_PREFIX + projectDir);
+    }
+  } catch {
+    // ignore storage failures
+  }
+}
+
+/** 組出 AI Assist 請求要附帶的 profile payload；未選或 profile 已刪除時為空物件。 */
+export function getAIAssistProfilePayload(projectDir: string): AIAssistProfilePayload {
+  const name = getAIAssistProfile(projectDir);
+  if (!name) {
+    return {};
+  }
+  const profile = getBackendProfile(name);
+  if (!profile) {
+    return {};
+  }
+  return { backend_profile: name, backend_profile_data: profile };
+}
+
 export async function reviewWithAIAssist(
   projectId: string,
   payload: {
     config_file_name: string;
     mode: AIAssistMode;
     selections: AIAssistSelection[];
-  },
+  } & AIAssistProfilePayload,
 ) {
   return apiRequest<AIAssistReviewResponse>(
     `/api/projects/${projectId}/ai-assist/review`,
@@ -976,7 +1017,7 @@ export async function fetchAIScanResults(projectId: string, configFileName = 'co
 
 export async function startAIScan(
   projectId: string,
-  payload: { config_file_name: string; files?: string[]; mode?: AIScanMode },
+  payload: { config_file_name: string; files?: string[]; mode?: AIScanMode } & AIAssistProfilePayload,
 ) {
   return apiRequest<AIScanStatus>(`/api/projects/${projectId}/ai-assist/scan/start`, {
     method: 'POST',
@@ -1005,7 +1046,7 @@ export async function generateAIArtifact(
     config_file_name: string;
     artifact: AIArtifactType;
     allow_restricted: boolean;
-  },
+  } & AIAssistProfilePayload,
 ) {
   return apiRequest<AIArtifactJobStatus>(
     `/api/projects/${projectId}/ai-assist/artifacts/generate`,
