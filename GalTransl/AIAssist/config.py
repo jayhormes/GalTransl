@@ -22,6 +22,7 @@ DEFAULT_AI_ASSIST_CONFIG: dict[str, Any] = {
             "apiKey": "",
             "responseFormat": True,
             "sendReasoningEffort": True,
+            "maxTokens": 8192,
         },
     },
     "repair": {
@@ -163,7 +164,9 @@ def apply_backend_profile_to_ai_assist(
     options["openai-compatible"] = {
         "endpoint": _normalize_openai_endpoint(endpoint),
         "apiKey": api_key or "local",
-        "responseFormat": False,
+        # schema 優先（llama.cpp 轉 grammar、MiniMax 收斂答案段）；
+        # 不支援 response_format 的端點由 provider 自動退回無格式重試
+        "responseFormat": True,
         "sendReasoningEffort": False,
     }
     merged["aiAssist"] = ai_section

@@ -133,6 +133,36 @@ def _output_schema() -> dict[str, Any]:
     }
 
 
+def _coerce_result_items(result: Any) -> list[Any]:
+    """把推理型端點的自由形狀矯正回 items 清單。
+
+    實測 MiniMax 等模型會無視 items 包裝，輪流回：
+    - {"items": [...]}（標準）
+    - {單一項目}（頂層直接是 item）
+    - {"replace": {item}} / {"keep": [items]}（action 當包裝 key）
+    - 其他 key 包裝的 item 清單
+    只認含 selection_id 的物件；action key 包裝時把 action 補進 item。
+    """
+    if not isinstance(result, dict):
+        return []
+    items = result.get("items")
+    if isinstance(items, list) and items:
+        return items
+    if "selection_id" in result:
+        return [result]
+    coerced: list[Any] = []
+    for key, value in result.items():
+        action = key if key in {"keep", "replace", "human_review"} else None
+        candidates = value if isinstance(value, list) else [value]
+        for candidate in candidates:
+            if isinstance(candidate, dict) and "selection_id" in candidate:
+                item = dict(candidate)
+                if action is not None and "action" not in item:
+                    item["action"] = action
+                coerced.append(item)
+    return coerced
+
+
 def _system_prompt(mode: str, target_language: str) -> str:
     common = (
         "你是 GalTransl 的 AI Assist 審查器。你只根據輸入 JSON 工作，不使用工具或檔案。"
@@ -288,7 +318,7 @@ class AIAssistService:
                     ),
                     output_schema=_output_schema(),
                 )
-                result_items = result.get("items", []) if isinstance(result, dict) else []
+                result_items = _coerce_result_items(result)
                 by_id = {
                     item.get("selection_id"): item
                     for item in result_items
@@ -303,7 +333,12 @@ class AIAssistService:
                             "issue_codes": [],
                             "reason": "AI provider 未回傳此項目",
                         }
-                    action = str(returned.get("action", "human_review"))
+                    raw_action = returned.get("action")
+                    if raw_action is None and str(returned.get("suggested_text", "")).strip():
+                        # 形狀矯正：推理型端點只回 suggested_text 未回 action → 視為 replace
+                        # （後續仍受 suggested==baseline→keep 與控制符驗證把關）
+                        raw_action = "replace"
+                    action = str(raw_action or "human_review")
                     if action not in {"keep", "replace", "human_review"}:
                         action = "human_review"
                     suggested = str(returned.get("suggested_text", ""))

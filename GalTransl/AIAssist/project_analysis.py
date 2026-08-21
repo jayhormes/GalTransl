@@ -539,6 +539,9 @@ class ProjectAnalysisService:
                 await asyncio.wait({request_task}, timeout=0.2)
             result = await request_task
         raw_items = result.get("items", []) if isinstance(result, dict) else []
+        # 形狀矯正：推理型端點常無視 items 包裝、直接回單一候選物件
+        if not raw_items and isinstance(result, dict) and "evidence" in result:
+            raw_items = [result]
         candidates = raw_items[:max_items] if isinstance(raw_items, list) else []
         total_units = 4 + len(candidates)
         report(3, total_units, "驗證 AI 候選", f"{len(candidates)} 項")

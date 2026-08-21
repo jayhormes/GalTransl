@@ -641,7 +641,7 @@ class BackendProfileMappingTests(unittest.TestCase):
         options = config["providerOptions"]["openai-compatible"]
         self.assertEqual(options["endpoint"], "https://api.minimax.io/v1")
         self.assertEqual(options["apiKey"], "sk-abc")
-        self.assertFalse(options["responseFormat"])
+        self.assertTrue(options["responseFormat"])  # schema 優先，端點不支援時 provider 自動退回
         self.assertFalse(options["sendReasoningEffort"])
 
     def test_chat_completions_suffix_normalized(self) -> None:
@@ -675,3 +675,54 @@ class BackendProfileMappingTests(unittest.TestCase):
             {"token": "k", "endpoint": "http://127.0.0.1:8080", "modelName": "q"}]}}
         apply_backend_profile_to_ai_assist(base, profile, "9B")
         self.assertEqual(base["aiAssist"]["provider"], "app-server")
+
+
+class OpenAICompatibleParsingTests(unittest.TestCase):
+    def test_parse_variants(self) -> None:
+        from GalTransl.AIAssist.providers.openai_compatible import parse_json_content
+
+        self.assertEqual(parse_json_content('{"a": 1}'), {"a": 1})
+        self.assertEqual(parse_json_content('```json\n{"a": 1}\n```'), {"a": 1})
+        self.assertEqual(
+            parse_json_content('<think>推理…</think>\n{"a": 1}'), {"a": 1})
+        # prose 包裹的 JSON：抽取第一個 { 到最後一個 }
+        self.assertEqual(
+            parse_json_content('好的，以下是結果：\n{"items": [{"x": 2}]}\n以上。'),
+            {"items": [{"x": 2}]})
+
+    def test_unterminated_think_gives_clear_error(self) -> None:
+        from GalTransl.AIAssist.config import AIAssistProviderError
+        from GalTransl.AIAssist.providers.openai_compatible import parse_json_content
+
+        with self.assertRaises(AIAssistProviderError) as ctx:
+            parse_json_content("<think>還在想還在想")
+        self.assertIn("maxTokens", str(ctx.exception))
+        with self.assertRaises(AIAssistProviderError):
+            parse_json_content("")
+
+    def test_non_json_rejected(self) -> None:
+        from GalTransl.AIAssist.config import AIAssistProviderError
+        from GalTransl.AIAssist.providers.openai_compatible import parse_json_content
+
+        with self.assertRaises(AIAssistProviderError):
+            parse_json_content("完全沒有 JSON 的回答")
+
+
+class ResultShapeCoercionTests(unittest.TestCase):
+    def test_coerce_variants(self) -> None:
+        from GalTransl.AIAssist.service import _coerce_result_items
+
+        std = {"items": [{"selection_id": 0, "action": "keep"}]}
+        self.assertEqual(_coerce_result_items(std), std["items"])
+        single = {"selection_id": 0, "suggested_text": "X"}
+        self.assertEqual(_coerce_result_items(single), [single])
+        wrapped = {"replace": {"selection_id": 0, "suggested_text": "X"}}
+        out = _coerce_result_items(wrapped)
+        self.assertEqual(out[0]["action"], "replace")
+        self.assertEqual(out[0]["suggested_text"], "X")
+        listed = {"keep": [{"selection_id": 0}, {"selection_id": 1}]}
+        out = _coerce_result_items(listed)
+        self.assertEqual([i["selection_id"] for i in out], [0, 1])
+        self.assertTrue(all(i["action"] == "keep" for i in out))
+        self.assertEqual(_coerce_result_items({"note": "無關"}), [])
+        self.assertEqual(_coerce_result_items("gibberish"), [])

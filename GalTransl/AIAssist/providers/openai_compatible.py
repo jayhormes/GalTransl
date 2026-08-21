@@ -12,10 +12,58 @@ from GalTransl.AIAssist.providers.base import AIAssistProvider
 
 
 def _strip_json_fence(text: str) -> str:
-    # 推理模型（本地 llama.cpp 等）常在内容前带 <think> 块，先剥除再解析
+    # 推理模型（MiniMax/llama.cpp 等）常在内容前带 <think> 块，先剥除再解析。
+    # fence 允许出现在任意位置（M3 会在 fence 后再补散文说明），取第一个 fence 内容。
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
-    match = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", text, flags=re.DOTALL)
+    match = re.search(r"```(?:json)?\s*(.*?)\s*```", text, flags=re.DOTALL)
     return match.group(1) if match else text
+
+
+def _scan_json_objects(text: str) -> list[dict[str, Any]]:
+    """扫描文本中所有可独立解析的 JSON object（raw_decode 从每个 '{' 尝试）。"""
+    decoder = json.JSONDecoder()
+    found: list[dict[str, Any]] = []
+    pos = 0
+    while True:
+        start = text.find("{", pos)
+        if start < 0:
+            break
+        try:
+            value, end = decoder.raw_decode(text, start)
+        except Exception:
+            pos = start + 1
+            continue
+        if isinstance(value, dict):
+            found.append(value)
+        pos = end
+    return found
+
+
+def parse_json_content(content: str) -> dict[str, Any]:
+    """从模型内容中解析 JSON object，含多级容错：
+
+    1. 剥 <think>、抽任意位置的 ``` fence 后直接解析
+    2. 失败时扫描全部可解析的 {…} 片段，取最大的 object（容忍前后 prose 与多段 JSON）
+    3. 未闭合的 <think>（reasoning 吃光 completion 额度）给出明确错误
+    """
+    text = _strip_json_fence(str(content or ""))
+    if not text or text.lstrip().startswith("<think>"):
+        raise AIAssistProviderError(
+            "AI Assist endpoint returned reasoning without a final answer "
+            "(likely max_tokens exhausted inside <think>); raise maxTokens or use a larger budget"
+        )
+    try:
+        parsed = json.loads(text)
+    except Exception:
+        objects = _scan_json_objects(text)
+        if not objects:
+            raise AIAssistProviderError(
+                f"AI Assist endpoint returned non-JSON content: {text[:120]!r}"
+            )
+        parsed = max(objects, key=lambda obj: len(json.dumps(obj, ensure_ascii=False)))
+    if not isinstance(parsed, dict):
+        raise AIAssistProviderError("AI Assist output must be a JSON object")
+    return parsed
 
 
 class OpenAICompatibleProvider(AIAssistProvider):
@@ -27,6 +75,8 @@ class OpenAICompatibleProvider(AIAssistProvider):
         self.api_key = str(options.get("apiKey", "")).strip()
         self.use_response_format = bool(options.get("responseFormat", True))
         self.send_reasoning_effort = bool(options.get("sendReasoningEffort", True))
+        # 推理模型的 think 会占用 completion 额度；上限太低时 think 没收尾、拿不到答案
+        self.max_tokens = max(256, int(options.get("maxTokens", 8192)))
         self._client = None
         if not self.endpoint:
             raise AIAssistConfigurationError(
@@ -86,6 +136,7 @@ class OpenAICompatibleProvider(AIAssistProvider):
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
+            "max_tokens": self.max_tokens,
         }
         if self.effort and self.send_reasoning_effort:
             kwargs["reasoning_effort"] = self.effort
@@ -100,14 +151,19 @@ class OpenAICompatibleProvider(AIAssistProvider):
             }
         try:
             response = await self._client.chat.completions.create(**kwargs)
-            content = response.choices[0].message.content
-            if not isinstance(content, str):
-                raise AIAssistProviderError("AI Assist endpoint returned no text")
-            parsed = json.loads(_strip_json_fence(content))
-        except AIAssistProviderError:
-            raise
         except Exception as exc:
-            raise AIAssistProviderError(f"AI Assist endpoint request failed: {exc}") from exc
-        if not isinstance(parsed, dict):
-            raise AIAssistProviderError("AI Assist output must be a JSON object")
-        return parsed
+            # 部分相容端點不接受 response_format：自動退回無格式重試一次
+            if "response_format" in kwargs:
+                kwargs.pop("response_format", None)
+                try:
+                    response = await self._client.chat.completions.create(**kwargs)
+                except Exception as retry_exc:
+                    raise AIAssistProviderError(
+                        f"AI Assist endpoint request failed: {retry_exc}"
+                    ) from retry_exc
+            else:
+                raise AIAssistProviderError(f"AI Assist endpoint request failed: {exc}") from exc
+        content = response.choices[0].message.content
+        if not isinstance(content, str):
+            raise AIAssistProviderError("AI Assist endpoint returned no text")
+        return parse_json_content(content)
