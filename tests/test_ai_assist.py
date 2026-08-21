@@ -9,6 +9,8 @@ import orjson
 from yaml import safe_dump, safe_load
 
 from GalTransl.AIAssist.service import AIAssistService
+from GalTransl.AIAssist.project_analysis import ProjectAnalysisService
+from GalTransl.AIAssist.config import AIAssistConfigurationError
 from GalTransl.CSentense import CSentense
 from plugins.text_ai_assist_preprocess.text_ai_assist_preprocess import (
     AIAssistPreprocess,
@@ -58,10 +60,22 @@ class AIAssistTests(unittest.IsolatedAsyncioTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.project_dir = self.tmp.name
         os.makedirs(os.path.join(self.project_dir, "transl_cache"), exist_ok=True)
+        os.makedirs(os.path.join(self.project_dir, "gt_input"), exist_ok=True)
         self.config = project_config()
         with open(os.path.join(self.project_dir, "config.yaml"), "w", encoding="utf-8") as stream:
             safe_dump(self.config, stream, allow_unicode=True, sort_keys=False)
         self.cache_path = os.path.join(self.project_dir, "transl_cache", "scene.json")
+        with open(os.path.join(self.project_dir, "gt_input", "scene.json"), "wb") as stream:
+            stream.write(
+                orjson.dumps(
+                    [
+                        {"index": 1, "name": "凜", "message": "拓也先生、おはよう"},
+                        {"index": 2, "name": "拓也", "message": "凜、ありがとう"},
+                        {"index": 3, "message": "凜は部屋を出た"},
+                        {"index": 4, "name": "凜", "message": "セックスの話"},
+                    ]
+                )
+            )
         with open(self.cache_path, "wb") as stream:
             stream.write(
                 orjson.dumps(
@@ -144,6 +158,48 @@ class AIAssistTests(unittest.IsolatedAsyncioTestCase):
             [{"filename": "scene.json", "index": 7}], mode="repair"
         )
         self.assertEqual(review["proposals"][0]["action"], "replace")
+
+    async def test_project_analysis_generates_and_publishes_all_artifacts(self) -> None:
+        analysis = ProjectAnalysisService(
+            self.project_dir, self.config, "config.yaml"
+        )
+        published_files: list[str] = []
+        for artifact in ("address", "pov", "route", "dictionary"):
+            draft = await analysis.generate(artifact)
+            self.assertEqual(draft["artifact"], artifact)
+            self.assertEqual(draft["stats"]["restrictedSkipped"], 1)
+            self.assertEqual(len(draft["items"]), 1)
+            self.assertEqual(draft["items"][0]["validationErrors"], [])
+            result = analysis.publish(artifact, [draft["items"][0]])
+            self.assertEqual(len(result["published"]), 1)
+            published_files.extend(result["files"])
+
+        self.assertTrue(os.path.isfile(os.path.join(self.project_dir, "稱呼表.csv")))
+        self.assertTrue(os.path.isfile(os.path.join(self.project_dir, "视角表.csv")))
+        self.assertTrue(os.path.isfile(os.path.join(self.project_dir, "路线图.json")))
+        self.assertTrue(any(path.endswith("GPT字典.txt") for path in published_files))
+        with open(os.path.join(self.project_dir, "config.yaml"), encoding="utf-8") as stream:
+            saved_config = safe_load(stream)
+        self.assertIn(
+            "text_speaker_address_check", saved_config["plugin"]["textPlugins"]
+        )
+
+    async def test_project_analysis_requires_explicit_r_release(self) -> None:
+        analysis = ProjectAnalysisService(self.project_dir, self.config, "config.yaml")
+        with self.assertRaises(AIAssistConfigurationError):
+            await analysis.generate("address", allow_restricted=True)
+
+    async def test_project_analysis_rejects_stale_draft(self) -> None:
+        analysis = ProjectAnalysisService(self.project_dir, self.config, "config.yaml")
+        draft = await analysis.generate("pov")
+        input_path = os.path.join(self.project_dir, "gt_input", "scene.json")
+        with open(input_path, "rb") as stream:
+            rows = orjson.loads(stream.read())
+        rows.append({"index": 5, "message": "追加された行"})
+        with open(input_path, "wb") as stream:
+            stream.write(orjson.dumps(rows))
+        with self.assertRaises(AIAssistConfigurationError):
+            analysis.publish("pov", [draft["items"][0]])
 
 
 if __name__ == "__main__":

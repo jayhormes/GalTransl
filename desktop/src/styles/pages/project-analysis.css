@@ -1,0 +1,146 @@
+.project-analysis-page {
+  display: grid;
+  gap: 18px;
+  padding: 24px;
+}
+
+.project-analysis-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.project-analysis-tab {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  color: var(--color-text-muted);
+  text-align: left;
+  background: var(--color-surface-strong);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.project-analysis-tab:hover,
+.project-analysis-tab--active {
+  color: var(--color-text);
+  border-color: var(--color-primary);
+}
+
+.project-analysis-tab--active {
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+
+.project-analysis-tab span {
+  font-weight: 700;
+}
+
+.project-analysis-tab small,
+.project-analysis-policy,
+.project-analysis-meta {
+  color: var(--color-text-muted);
+}
+
+.project-analysis-toolbar,
+.project-analysis-publish,
+.project-analysis-item > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.project-analysis-restricted,
+.project-analysis-item > header label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-analysis-policy {
+  margin: 10px 0 18px;
+  font-size: 13px;
+}
+
+.project-analysis-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+
+.project-analysis-items {
+  display: grid;
+  gap: 14px;
+}
+
+.project-analysis-item {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  background: var(--color-neutral-soft);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+}
+
+.project-analysis-item--published {
+  border-color: color-mix(in srgb, var(--color-success) 55%, var(--color-line));
+}
+
+.project-analysis-item--human_review {
+  border-color: color-mix(in srgb, var(--color-warning) 55%, var(--color-line));
+}
+
+.project-analysis-item textarea {
+  width: 100%;
+  padding: 12px;
+  color: var(--color-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  background: var(--color-surface-strong);
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+}
+
+.project-analysis-item__reason,
+.project-analysis-item__errors {
+  margin: 0;
+}
+
+.project-analysis-item__errors {
+  color: var(--color-danger);
+}
+
+.project-analysis-item details blockquote {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  background: var(--color-surface-strong);
+  border-left: 3px solid var(--color-primary);
+}
+
+.project-analysis-item details blockquote span {
+  white-space: pre-wrap;
+}
+
+.project-analysis-publish {
+  position: sticky;
+  bottom: 12px;
+  margin-top: 18px;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--color-surface-strong) 92%, transparent);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  backdrop-filter: blur(12px);
+}
+
+@media (max-width: 900px) {
+  .project-analysis-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

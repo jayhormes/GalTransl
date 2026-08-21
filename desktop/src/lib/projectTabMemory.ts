@@ -1,5 +1,5 @@
 const KEY = 'galtransl-last-project-tab';
-const VALID_TABS = ['translate', 'cache', 'config', 'dictionary', 'names', 'routemap'] as const;
+const VALID_TABS = ['translate', 'cache', 'config', 'dictionary', 'names', 'routemap', 'analysis'] as const;
 type ProjectTab = typeof VALID_TABS[number];
 
 export function loadLastProjectTab(projectDir: string): ProjectTab {

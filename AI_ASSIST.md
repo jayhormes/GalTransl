@@ -58,6 +58,14 @@ aiAssist:
     contextLines: 2
     maxItems: 50
     autoEnablePlugin: true
+
+  analysis:
+    maxLines: 800
+    maxChars: 80000
+    maxItems: 100
+    evidencePerItem: 3
+    allowRestricted: false
+    restrictedPatterns: []
 ```
 
 ### 更換 executable 或模型
@@ -114,9 +122,53 @@ plugin:
 
 套用譯前 override 後，需要讓對應句子重新翻譯；可刪除該句 cache，或將適合的問題關鍵字加入 `retranslKey`。
 
+## 專案預分析（步驟 0）
+
+桌面版專案選單的「AI 專案預分析」會直接透過專案目前設定的 file plugin 解析 `gt_input`，因此不限定 GalTransl 標準 JSON。它會建立四種一次性草稿：
+
+- `address`：說話者 → 被稱呼者 → 允許稱呼形。
+- `pov`：檔案 → 主要視角／性別／備註。
+- `route`：路線 → 檔案歸屬／劇情摘要。
+- `dictionary`：來源詞／目標詞／`gpt|pre|post` 分類／備註。
+
+每個候選必須附上可回查到 `filename + index` 的原文證據。AI 回傳的證據文字不受信任，後端會重新以目前 corpus 的原文覆蓋；沒有有效證據的候選會標為人工確認。
+
+草稿保存在：
+
+```text
+transl_cache/.ai_assist/drafts/
+  address.json
+  pov.json
+  route.json
+  dictionary.json
+```
+
+草稿不會直接改動正式資料。使用者可在 UI 修改候選的 JSON value，勾選後才發布：
+
+| 草稿 | 發布目的地 |
+| --- | --- |
+| 稱呼表 | `稱呼表.csv`，並設定 `text_speaker_address_check` |
+| 視角表 | `视角表.csv` |
+| 路線圖 | `路线图.json` |
+| 字典池 | 專案設定中的譯前／GPT／譯後字典；不存在時建立 AI Assist 專案字典 |
+
+發布前會重新計算完整輸入 corpus hash。如果 `gt_input` 在產生草稿後改變，發布會被拒絕，必須重新分析，避免寫入過期結論。
+
+### R 級政策 B
+
+專案預分析在送出模型前會先以本地 regex 過濾明確 R 級行。預設 `allowRestricted: false`，命中的行不會送給 AI provider。
+
+若要放行，必須同時：
+
+1. 在 AI Assist 設定將 `analysis.allowRestricted` 設為 `true`。
+2. 在每次產生草稿時勾選「本次明確放行 R 級內容」。
+
+`restrictedPatterns` 可加入專案自己的 regex，每行一條。這是保守的本地預掃描，不取代你的完整 `rate_lines.py` 分級；若已有更完整的分級器，仍應在 AI 預分析前先執行。
+
 ## 安全與失敗行為
 
 - App Server 使用隔離的暫存工作目錄、read-only sandbox、`approvalPolicy: never`，並關閉 turn 的網路權限。
 - 只接受符合 JSON Schema 的最終訊息。
 - 控制符或換行驗證失敗的提案會改標為人工確認，不能直接勾選套用。
 - AI Assist 失敗不會改變主翻譯後端設定，也不會使已完成的 MiniMax/Sakura 翻譯失效。
+- 專案預分析採跨檔案均衡抽樣，`maxLines`／`maxChars` 是成本上限，不代表完整 corpus 的每一行都會送給模型。

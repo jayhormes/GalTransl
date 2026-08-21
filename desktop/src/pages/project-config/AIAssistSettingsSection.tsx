@@ -38,6 +38,7 @@ export function AIAssistSettingsSection({
   const openAI = asObject(providerOptions['openai-compatible']);
   const repair = asObject(config.repair);
   const preprocess = asObject(config.preprocess);
+  const analysis = asObject(config.analysis);
   const [checking, setChecking] = useState(false);
   const [status, setStatus] = useState<AIAssistStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -58,8 +59,8 @@ export function AIAssistSettingsSection({
     });
   };
 
-  const updateStage = (name: 'repair' | 'preprocess', patch: Record<string, unknown>) => {
-    const current = name === 'repair' ? repair : preprocess;
+  const updateStage = (name: 'repair' | 'preprocess' | 'analysis', patch: Record<string, unknown>) => {
+    const current = name === 'repair' ? repair : name === 'preprocess' ? preprocess : analysis;
     update({ [name]: { ...current, ...patch } });
   };
 
@@ -253,6 +254,48 @@ export function AIAssistSettingsSection({
                 onChange={(event) => updateStage('preprocess', { autoEnablePlugin: event.target.checked })}
               />
               <span>{t('套用譯前提案時自動啟用 override plugin')}</span>
+            </label>
+          </div>
+        </div>
+
+        <div className="config-field-group">
+          <div className="config-field-group__title">{t('專案預分析')}</div>
+          <div className="config-field-group__fields">
+            <label className="field">
+              <span>{t('抽樣行數上限')}</span>
+              <input type="number" min={1} value={Number(analysis.maxLines || 800)} onChange={(event) => updateStage('analysis', { maxLines: Number(event.target.value) })} />
+            </label>
+            <label className="field">
+              <span>{t('送出字元上限')}</span>
+              <input type="number" min={1000} value={Number(analysis.maxChars || 80000)} onChange={(event) => updateStage('analysis', { maxChars: Number(event.target.value) })} />
+            </label>
+            <label className="field">
+              <span>{t('候選項目上限')}</span>
+              <input type="number" min={1} value={Number(analysis.maxItems || 100)} onChange={(event) => updateStage('analysis', { maxItems: Number(event.target.value) })} />
+            </label>
+            <label className="field">
+              <span>{t('每項證據上限')}</span>
+              <input type="number" min={1} max={10} value={Number(analysis.evidencePerItem || 3)} onChange={(event) => updateStage('analysis', { evidencePerItem: Number(event.target.value) })} />
+            </label>
+            <label className="field config-toggle-row">
+              <input
+                type="checkbox"
+                checked={analysis.allowRestricted === true}
+                onChange={(event) => updateStage('analysis', { allowRestricted: event.target.checked })}
+              />
+              <span>{t('允許人工放行本地規則判定的 R 級內容')}</span>
+            </label>
+            <label className="field">
+              <span>{t('追加 R 級本地 regex')}</span>
+              <textarea
+                rows={4}
+                value={asStringList(analysis.restrictedPatterns).join('\n')}
+                onChange={(event) => updateStage('analysis', {
+                  restrictedPatterns: event.target.value.split('\n').map((value) => value.trim()).filter(Boolean),
+                })}
+                placeholder={'pattern-one\npattern-two'}
+              />
+              <span className="field__hint">{t('每行一條；未勾選放行時，命中內容不會送給 AI provider。')}</span>
             </label>
           </div>
         </div>

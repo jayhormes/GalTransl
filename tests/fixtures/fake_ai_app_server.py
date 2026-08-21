@@ -74,6 +74,73 @@ for raw_line in sys.stdin:
         )
         user_text = params.get("input", [{}])[0].get("text", "{}")
         payload = json.loads(user_text)
+        artifact = payload.get("artifact")
+        if artifact:
+            lines = payload.get("lines", [])
+            first = lines[0] if lines else {"filename": "scene.json", "index": 1, "text": "拓也先生"}
+            evidence = [{
+                "filename": first.get("filename", "scene.json"),
+                "index": int(first.get("index", 1)),
+                "text": first.get("text", ""),
+            }]
+            if artifact == "address":
+                result_items = [{
+                    "speaker": "凜",
+                    "addressee": "拓也",
+                    "allowed": ["拓也先生"],
+                    "confidence": 0.91,
+                    "reason": "fixture address",
+                    "evidence": evidence,
+                }]
+            elif artifact == "pov":
+                result_items = [{
+                    "filename": first.get("filename", "scene.json"),
+                    "pov": "凜",
+                    "gender": "女",
+                    "note": "fixture pov",
+                    "confidence": 0.82,
+                    "reason": "fixture pov",
+                    "evidence": evidence,
+                }]
+            elif artifact == "route":
+                result_items = [{
+                    "route": "共通線",
+                    "files": [first.get("filename", "scene.json")],
+                    "summary": "凜與拓也相遇。",
+                    "confidence": 0.88,
+                    "reason": "fixture route",
+                    "evidence": evidence,
+                }]
+            else:
+                result_items = [{
+                    "source": "拓也先生",
+                    "target": "拓也老師",
+                    "category": "gpt",
+                    "note": "固定稱呼",
+                    "confidence": 0.9,
+                    "reason": "fixture dictionary",
+                    "evidence": evidence,
+                }]
+            final_text = json.dumps({"items": result_items}, ensure_ascii=False)
+            send(
+                {
+                    "method": "turn/completed",
+                    "params": {
+                        "threadId": "thread-fixture",
+                        "turn": {
+                            "id": turn_id,
+                            "items": [{
+                                "id": "message-fixture",
+                                "type": "agentMessage",
+                                "phase": "final_answer",
+                                "text": final_text,
+                            }],
+                            "status": "completed",
+                        },
+                    },
+                }
+            )
+            continue
         mode = payload.get("mode")
         result_items = []
         for item in payload.get("items", []):

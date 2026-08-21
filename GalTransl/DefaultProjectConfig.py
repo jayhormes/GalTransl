@@ -51,6 +51,13 @@ aiAssist:
     contextLines: 2
     maxItems: 50
     autoEnablePlugin: true
+  analysis:
+    maxLines: 800 # 專案預分析送入模型的抽樣行數上限
+    maxChars: 80000
+    maxItems: 100
+    evidencePerItem: 3
+    allowRestricted: false # 預設不將本地規則判定的 R 級行送往 AI provider
+    restrictedPatterns: [] # 可追加專案自己的本地 regex
 
 # 插件，插件列表可在启动程序后选择show-plugs查看，或在plugins目录内查看
 plugin:

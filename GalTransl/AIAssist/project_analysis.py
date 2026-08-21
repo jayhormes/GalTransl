@@ -1,0 +1,811 @@
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import os
+import re
+from copy import deepcopy
+from datetime import datetime, timezone
+from typing import Any
+
+import orjson
+from yaml import safe_dump, safe_load
+
+from GalTransl import CACHE_FOLDERNAME
+from GalTransl.AIAssist.cache_editor import write_json_atomic
+from GalTransl.AIAssist.config import (
+    AIAssistConfigurationError,
+    get_provider_options,
+    load_ai_assist_config,
+)
+from GalTransl.AIAssist.corpus import CorpusLine, ProjectCorpus, load_project_corpus
+from GalTransl.AIAssist.providers import create_provider
+
+
+ARTIFACT_TYPES = ("address", "pov", "route", "dictionary")
+ARTIFACT_LABELS = {
+    "address": "稱呼表",
+    "pov": "視角表",
+    "route": "路線圖",
+    "dictionary": "字典池",
+}
+ARTIFACT_DESCRIPTIONS = {
+    "address": "從說話者、稱呼語與上下文草擬說話者→被稱呼者矩陣。",
+    "pov": "按劇本檔案草擬主要視角、性別與備註。",
+    "route": "將劇本檔案分配到路線，並草擬每條路線摘要。",
+    "dictionary": "抽取專名與固定搭配，草擬譯前、GPT 或譯後字典候選。",
+}
+
+_DEFAULT_RESTRICTED_PATTERNS = (
+    r"セックス|性交|性器|陰茎|膣|挿入|射精|中出し|精液|絶頂|オーガズム",
+    r"強姦|レイプ|凌辱|輪姦|売春|援交|痴漢",
+)
+_TERM_PATTERN = re.compile(r"[一-龯々〆ヵヶ]{2,10}|[ァ-ヴー]{2,20}")
+_ADDRESS_SUFFIX = re.compile(
+    r"(さん|くん|君|ちゃん|様|さま|先輩|先生|教授|師匠|殿|嬢|お姉(?:さん|ちゃん)|お兄(?:さん|ちゃん))"
+)
+
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _stable_id(artifact: str, value: Any, evidence: Any) -> str:
+    raw = json.dumps(
+        {"artifact": artifact, "value": value, "evidence": evidence},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
+def _evidence_schema() -> dict[str, Any]:
+    return {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["filename", "index", "text"],
+            "properties": {
+                "filename": {"type": "string"},
+                "index": {"type": "integer"},
+                "text": {"type": "string"},
+            },
+        },
+    }
+
+
+def _common_item(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": required + ["confidence", "reason", "evidence"],
+        "properties": {
+            **properties,
+            "confidence": {"type": "number"},
+            "reason": {"type": "string"},
+            "evidence": _evidence_schema(),
+        },
+    }
+
+
+def artifact_output_schema(artifact: str) -> dict[str, Any]:
+    if artifact == "address":
+        item = _common_item(
+            {
+                "speaker": {"type": "string"},
+                "addressee": {"type": "string"},
+                "allowed": {"type": "array", "items": {"type": "string"}},
+            },
+            ["speaker", "addressee", "allowed"],
+        )
+    elif artifact == "pov":
+        item = _common_item(
+            {
+                "filename": {"type": "string"},
+                "pov": {"type": "string"},
+                "gender": {"type": "string"},
+                "note": {"type": "string"},
+            },
+            ["filename", "pov", "gender", "note"],
+        )
+    elif artifact == "route":
+        item = _common_item(
+            {
+                "route": {"type": "string"},
+                "files": {"type": "array", "items": {"type": "string"}},
+                "summary": {"type": "string"},
+            },
+            ["route", "files", "summary"],
+        )
+    elif artifact == "dictionary":
+        item = _common_item(
+            {
+                "source": {"type": "string"},
+                "target": {"type": "string"},
+                "category": {"type": "string", "enum": ["gpt", "pre", "post"]},
+                "note": {"type": "string"},
+            },
+            ["source", "target", "category", "note"],
+        )
+    else:
+        raise AIAssistConfigurationError(f"unsupported AI Assist artifact: {artifact}")
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["items"],
+        "properties": {"items": {"type": "array", "items": item}},
+    }
+
+
+def _artifact_instruction(artifact: str) -> str:
+    if artifact == "address":
+        return (
+            "找出有明確原文證據的角色稱呼關係。speaker 是說話者，addressee 是被稱呼角色的錨點名，"
+            "allowed 是完整允許稱呼形。speaker、addressee 與 allowed 要使用 target_language 的翻譯後形式，"
+            "因為稱呼檢查器會檢查譯文；若譯名仍不確定，可保留來源名，但必須降低 confidence 並說明。"
+            "不得只憑常識猜測關係。"
+        )
+    if artifact == "pov":
+        return (
+            "逐檔案判斷主要敘事視角。pov 填角色名或旁白，gender 使用男/女/未知，"
+            "不確定時降低 confidence 並在 note 說明。"
+        )
+    if artifact == "route":
+        return (
+            "依檔名、角色與劇情連續性分組路線。每個檔案最多屬於一條路線；summary 應精簡、"
+            "以 target_language 撰寫，並可直接作為翻譯 prompt 的劇情背景。"
+        )
+    return (
+        "只提出值得跨句固定的專名、術語或固定搭配。category=gpt 用於翻譯提示，pre/post 只限"
+        "確定性的機械替換；target 應符合 target_language。避免常見詞、完整句子與無證據猜測。"
+    )
+
+
+def _restricted_regex(config: dict[str, Any]) -> re.Pattern[str]:
+    configured = config.get("restrictedPatterns", [])
+    patterns = list(_DEFAULT_RESTRICTED_PATTERNS)
+    if isinstance(configured, list):
+        patterns.extend(str(item) for item in configured if str(item).strip())
+    try:
+        return re.compile("|".join(f"(?:{item})" for item in patterns))
+    except re.error as exc:
+        raise AIAssistConfigurationError(f"invalid restrictedPatterns regex: {exc}") from exc
+
+
+def _sample_corpus(
+    corpus: ProjectCorpus,
+    config: dict[str, Any],
+    *,
+    allow_restricted: bool,
+) -> tuple[list[CorpusLine], int]:
+    regex = _restricted_regex(config)
+    available: list[CorpusLine] = []
+    restricted = 0
+    for line in corpus.lines:
+        if not allow_restricted and regex.search(line.text):
+            restricted += 1
+            continue
+        available.append(line)
+    if not available:
+        raise AIAssistConfigurationError(
+            "all corpus lines were excluded by the local restricted-content prefilter"
+        )
+    max_lines = max(1, int(config.get("maxLines", 800)))
+    max_chars = max(1000, int(config.get("maxChars", 80000)))
+    by_file: dict[str, list[CorpusLine]] = {}
+    for line in available:
+        by_file.setdefault(line.filename, []).append(line)
+    quota = max(1, max_lines // max(1, len(by_file)))
+    chosen: list[CorpusLine] = []
+    seen: set[tuple[str, int]] = set()
+    for filename in sorted(by_file):
+        file_lines = by_file[filename]
+        if len(file_lines) <= quota:
+            candidates = file_lines
+        else:
+            step = len(file_lines) / quota
+            candidates = [file_lines[min(len(file_lines) - 1, int(i * step))] for i in range(quota)]
+        for line in candidates:
+            key = (line.filename, line.index)
+            if key not in seen:
+                chosen.append(line)
+                seen.add(key)
+    if len(chosen) < max_lines:
+        for line in available:
+            key = (line.filename, line.index)
+            if key in seen:
+                continue
+            chosen.append(line)
+            seen.add(key)
+            if len(chosen) >= max_lines:
+                break
+    result: list[CorpusLine] = []
+    char_count = 0
+    for line in chosen:
+        size = len(line.text) + len(line.filename) + 40
+        if result and char_count + size > max_chars:
+            break
+        result.append(line)
+        char_count += size
+    return result, restricted
+
+
+def _term_candidates(lines: list[CorpusLine]) -> list[dict[str, Any]]:
+    counts: dict[str, int] = {}
+    example: dict[str, dict[str, Any]] = {}
+    for line in lines:
+        for term in _TERM_PATTERN.findall(line.text):
+            if len(term) < 2:
+                continue
+            counts[term] = counts.get(term, 0) + 1
+            example.setdefault(term, line.public())
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], -len(item[0]), item[0]))
+    return [
+        {"term": term, "count": count, "example": example[term]}
+        for term, count in ranked[:160]
+        if count >= 2
+    ]
+
+
+def _file_stats(lines: list[CorpusLine]) -> list[dict[str, Any]]:
+    stats: dict[str, dict[str, Any]] = {}
+    for line in lines:
+        item = stats.setdefault(
+            line.filename,
+            {"filename": line.filename, "line_count": 0, "narration_count": 0, "speakers": {}},
+        )
+        item["line_count"] += 1
+        names = line.speaker if isinstance(line.speaker, list) else ([line.speaker] if line.speaker else [])
+        if not names:
+            item["narration_count"] += 1
+        for name in names:
+            speakers = item["speakers"]
+            speakers[name] = speakers.get(name, 0) + 1
+    return [stats[key] for key in sorted(stats)]
+
+
+def _address_candidates(
+    lines: list[CorpusLine],
+    speaker_counts: dict[str, int],
+) -> list[dict[str, Any]]:
+    candidates: dict[tuple[str, str, str], dict[str, Any]] = {}
+    names = [name for name in speaker_counts if name]
+    for line in lines:
+        speakers = line.speaker if isinstance(line.speaker, list) else ([line.speaker] if line.speaker else ["獨白"])
+        for addressee in names:
+            start = 0
+            while True:
+                position = line.text.find(addressee, start)
+                if position < 0:
+                    break
+                suffix_match = _ADDRESS_SUFFIX.match(line.text, position + len(addressee))
+                rendered = addressee + (suffix_match.group(1) if suffix_match else "")
+                for speaker in speakers:
+                    key = (speaker, addressee, rendered)
+                    candidate = candidates.setdefault(
+                        key,
+                        {
+                            "speaker": speaker,
+                            "addressee": addressee,
+                            "observed": rendered,
+                            "count": 0,
+                            "example": line.public(),
+                        },
+                    )
+                    candidate["count"] += 1
+                start = position + len(addressee)
+    return sorted(
+        candidates.values(),
+        key=lambda item: (-int(item["count"]), str(item["speaker"]), str(item["addressee"])),
+    )[:160]
+
+
+def _authoritative_evidence(
+    raw: Any,
+    line_map: dict[tuple[str, int], CorpusLine],
+    limit: int,
+) -> list[dict[str, Any]]:
+    evidence: list[dict[str, Any]] = []
+    seen: set[tuple[str, int]] = set()
+    if not isinstance(raw, list):
+        return evidence
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            key = (str(item.get("filename", "")), int(item.get("index")))
+        except (TypeError, ValueError):
+            continue
+        line = line_map.get(key)
+        if line is None or key in seen:
+            continue
+        evidence.append({"filename": line.filename, "index": line.index, "text": line.text})
+        seen.add(key)
+        if len(evidence) >= limit:
+            break
+    return evidence
+
+
+def _value_from_raw(artifact: str, raw: dict[str, Any]) -> dict[str, Any]:
+    if artifact == "address":
+        return {
+            "speaker": str(raw.get("speaker", "")).strip(),
+            "addressee": str(raw.get("addressee", "")).strip(),
+            "allowed": [str(item).strip() for item in raw.get("allowed", []) if str(item).strip()]
+            if isinstance(raw.get("allowed"), list) else [],
+        }
+    if artifact == "pov":
+        return {
+            "filename": str(raw.get("filename", "")).strip(),
+            "pov": str(raw.get("pov", "")).strip(),
+            "gender": str(raw.get("gender", "")).strip(),
+            "note": str(raw.get("note", "")).strip(),
+        }
+    if artifact == "route":
+        return {
+            "route": str(raw.get("route", "")).strip(),
+            "files": [str(item).strip() for item in raw.get("files", []) if str(item).strip()]
+            if isinstance(raw.get("files"), list) else [],
+            "summary": str(raw.get("summary", "")).strip(),
+        }
+    return {
+        "source": str(raw.get("source", "")).strip(),
+        "target": str(raw.get("target", "")).strip(),
+        "category": str(raw.get("category", "gpt")).strip().lower(),
+        "note": str(raw.get("note", "")).strip(),
+    }
+
+
+def _validate_value(
+    artifact: str,
+    value: dict[str, Any],
+    corpus: ProjectCorpus,
+) -> list[str]:
+    errors: list[str] = []
+    if artifact == "address":
+        if not value.get("speaker") or not value.get("addressee") or not value.get("allowed"):
+            errors.append("稱呼提案缺少說話者、被稱呼者或允許稱呼")
+    elif artifact == "pov":
+        if value.get("filename") not in corpus.files:
+            errors.append("視角提案的檔名不在目前輸入 corpus")
+        if not value.get("pov"):
+            errors.append("視角提案缺少主要視角")
+    elif artifact == "route":
+        if not value.get("route") or not value.get("files"):
+            errors.append("路線提案缺少路線名稱或檔案")
+        unknown = sorted(set(value.get("files", [])) - set(corpus.files))
+        if unknown:
+            errors.append(f"路線提案包含未知檔案：{', '.join(unknown)}")
+    else:
+        if not value.get("source") or not value.get("target"):
+            errors.append("字典提案缺少來源詞或目標詞")
+        if value.get("category") not in {"gpt", "pre", "post"}:
+            errors.append("字典分類必須是 gpt、pre 或 post")
+        source = str(value.get("source", ""))
+        if source and not any(source in line.text for line in corpus.lines):
+            errors.append("字典來源詞未出現在目前輸入 corpus")
+    return errors
+
+
+class ProjectAnalysisService:
+    def __init__(
+        self,
+        project_dir: str,
+        project_config: dict[str, Any],
+        config_name: str = "config.yaml",
+    ) -> None:
+        self.project_dir = os.path.abspath(project_dir)
+        self.project_config = project_config
+        self.config_name = config_name
+        self.config = load_ai_assist_config(project_config)
+        self.analysis_config = self.config.get("analysis", {})
+
+    def _ensure_enabled(self) -> None:
+        if not bool(self.config.get("enabled", False)):
+            raise AIAssistConfigurationError(
+                "AI Assist is disabled; enable aiAssist.enabled in the project config"
+            )
+
+    def _draft_path(self, artifact: str) -> str:
+        return os.path.join(
+            self.project_dir,
+            CACHE_FOLDERNAME,
+            ".ai_assist",
+            "drafts",
+            f"{artifact}.json",
+        )
+
+    def _read_draft(self, artifact: str) -> dict[str, Any] | None:
+        path = self._draft_path(artifact)
+        if not os.path.isfile(path):
+            return None
+        try:
+            with open(path, "rb") as stream:
+                value = orjson.loads(stream.read())
+            return value if isinstance(value, dict) else None
+        except Exception:
+            return None
+
+    def list_drafts(self) -> dict[str, Any]:
+        self._ensure_enabled()
+        artifacts = []
+        for artifact in ARTIFACT_TYPES:
+            draft = self._read_draft(artifact)
+            artifacts.append(
+                {
+                    "type": artifact,
+                    "label": ARTIFACT_LABELS[artifact],
+                    "description": ARTIFACT_DESCRIPTIONS[artifact],
+                    "draft": draft,
+                }
+            )
+        return {"artifacts": artifacts}
+
+    async def generate(
+        self,
+        artifact: str,
+        *,
+        allow_restricted: bool = False,
+    ) -> dict[str, Any]:
+        self._ensure_enabled()
+        if artifact not in ARTIFACT_TYPES:
+            raise AIAssistConfigurationError(f"unsupported AI Assist artifact: {artifact}")
+        configured_allow = bool(self.analysis_config.get("allowRestricted", False))
+        if allow_restricted and not configured_allow:
+            raise AIAssistConfigurationError(
+                "R-rated corpus upload is disabled by aiAssist.analysis.allowRestricted"
+            )
+        corpus = load_project_corpus(self.project_dir, self.config_name)
+        sample, restricted_count = _sample_corpus(
+            corpus,
+            self.analysis_config,
+            allow_restricted=allow_restricted,
+        )
+        max_items = max(1, int(self.analysis_config.get("maxItems", 100)))
+        common_config = self.project_config.get("common", {})
+        target_language = (
+            str(common_config.get("language", "zh-cn"))
+            if isinstance(common_config, dict)
+            else "zh-cn"
+        )
+        context: dict[str, Any] = {
+            "artifact": artifact,
+            "target_language": target_language,
+            "files": corpus.files,
+            "speaker_counts": corpus.speaker_counts,
+            "lines": [line.public() for line in sample],
+            "maximum_items": max_items,
+            "rule_file_stats": _file_stats(sample),
+        }
+        if artifact == "address":
+            context["rule_address_candidates"] = _address_candidates(
+                sample, corpus.speaker_counts
+            )
+        if artifact == "dictionary":
+            context["rule_term_candidates"] = _term_candidates(sample)
+        system_prompt = (
+            "你是 GalTransl AI Assist 的專案預分析器。這是一次性草稿階段，不得直接改檔。"
+            "只根據提供的 corpus JSON 工作；所有提案都必須附上 corpus 中可核對的 filename/index 證據。"
+            "資料不足時少提案，不得虛構角色、檔案或術語。"
+            + _artifact_instruction(artifact)
+        )
+        async with create_provider(
+            self.config, get_provider_options(self.config)
+        ) as provider:
+            result = await provider.generate_json(
+                system_prompt=system_prompt,
+                user_prompt=json.dumps(context, ensure_ascii=False, separators=(",", ":")),
+                output_schema=artifact_output_schema(artifact),
+            )
+        raw_items = result.get("items", []) if isinstance(result, dict) else []
+        line_map = {(line.filename, line.index): line for line in corpus.lines}
+        evidence_limit = max(1, int(self.analysis_config.get("evidencePerItem", 3)))
+        items: list[dict[str, Any]] = []
+        for raw in raw_items[:max_items] if isinstance(raw_items, list) else []:
+            if not isinstance(raw, dict):
+                continue
+            value = _value_from_raw(artifact, raw)
+            evidence = _authoritative_evidence(raw.get("evidence"), line_map, evidence_limit)
+            errors = _validate_value(artifact, value, corpus)
+            if not evidence:
+                errors.append("提案沒有可在目前 corpus 驗證的證據")
+            try:
+                confidence = min(1.0, max(0.0, float(raw.get("confidence", 0))))
+            except (TypeError, ValueError):
+                confidence = 0.0
+            item = {
+                "id": _stable_id(artifact, value, evidence),
+                "status": "human_review" if errors else "pending",
+                "confidence": confidence,
+                "reason": str(raw.get("reason", "")),
+                "evidence": evidence,
+                "value": value,
+                "validationErrors": errors,
+            }
+            items.append(item)
+        draft = {
+            "version": 1,
+            "artifact": artifact,
+            "label": ARTIFACT_LABELS[artifact],
+            "sourceHash": corpus.source_hash,
+            "createdAt": _utcnow(),
+            "provider": self.config["provider"],
+            "model": self.config["model"],
+            "reasoningEffort": self.config["reasoningEffort"],
+            "stats": {
+                "totalLines": len(corpus.lines),
+                "sampledLines": len(sample),
+                "restrictedSkipped": restricted_count,
+                "loaderErrors": corpus.errors,
+            },
+            "items": items,
+        }
+        write_json_atomic(self._draft_path(artifact), draft)
+        return draft
+
+    def _write_csv(self, path: str, rows: list[list[Any]]) -> None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", newline="", encoding="utf-8-sig") as stream:
+            csv.writer(stream).writerows(rows)
+        os.replace(tmp, path)
+
+    def _read_csv_rows(
+        self,
+        path: str,
+        encodings: tuple[str, ...] = ("utf-8-sig",),
+    ) -> list[list[str]]:
+        last_error: Exception | None = None
+        for encoding in encodings:
+            try:
+                with open(path, newline="", encoding=encoding) as stream:
+                    return list(csv.reader(stream))
+            except Exception as exc:
+                last_error = exc
+        raise AIAssistConfigurationError(
+            f"cannot safely read existing CSV before merge: {path}: {last_error}"
+        )
+
+    def _load_project_yaml(self) -> dict[str, Any]:
+        path = os.path.join(self.project_dir, self.config_name)
+        with open(path, "r", encoding="utf-8") as stream:
+            value = safe_load(stream) or {}
+        if not isinstance(value, dict):
+            raise AIAssistConfigurationError("project config must be a YAML object")
+        return value
+
+    def _save_project_yaml(self, value: dict[str, Any]) -> None:
+        path = os.path.join(self.project_dir, self.config_name)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as stream:
+            safe_dump(value, stream, allow_unicode=True, sort_keys=False)
+        os.replace(tmp, path)
+
+    def _publish_address(self, items: list[dict[str, Any]]) -> str:
+        path = os.path.join(self.project_dir, "稱呼表.csv")
+        columns: list[str] = []
+        table: dict[str, dict[str, str]] = {}
+        if os.path.isfile(path):
+            rows = self._read_csv_rows(path, ("utf-8-sig", "cp950"))
+            if rows:
+                columns = [str(value) for value in rows[0][1:] if str(value).strip()]
+                for row in rows[1:]:
+                    if not row or not str(row[0]).strip():
+                        continue
+                    table[str(row[0]).strip()] = {
+                        column: str(row[idx + 1]).strip() if idx + 1 < len(row) else ""
+                        for idx, column in enumerate(columns)
+                    }
+        for item in items:
+            value = item["value"]
+            speaker = value["speaker"]
+            addressee = value["addressee"]
+            if addressee not in columns:
+                columns.append(addressee)
+            table.setdefault(speaker, {})[addressee] = "/".join(value["allowed"])
+        rows: list[list[Any]] = [["說話者", *columns]]
+        for speaker, values in table.items():
+            rows.append([speaker, *[values.get(column, "") for column in columns]])
+        self._write_csv(path, rows)
+
+        config = self._load_project_yaml()
+        plugin = config.setdefault("plugin", {})
+        text_plugins = plugin.setdefault("textPlugins", [])
+        if not isinstance(text_plugins, list):
+            text_plugins = []
+            plugin["textPlugins"] = text_plugins
+        if "text_speaker_address_check" not in text_plugins:
+            text_plugins.append("text_speaker_address_check")
+        settings = plugin.setdefault("text_speaker_address_check", {})
+        if isinstance(settings, dict):
+            settings["matrix_file"] = "稱呼表.csv"
+        self._save_project_yaml(config)
+        return path
+
+    def _publish_pov(self, items: list[dict[str, Any]]) -> str:
+        path = os.path.join(self.project_dir, "视角表.csv")
+        table: dict[str, list[str]] = {}
+        if os.path.isfile(path):
+            for row in self._read_csv_rows(path):
+                if not row or str(row[0]).strip().startswith(("#", "//", "文件名")):
+                    continue
+                table[str(row[0]).strip()] = [
+                    str(row[idx]).strip() if idx < len(row) else "" for idx in range(1, 4)
+                ]
+        for item in items:
+            value = item["value"]
+            table[value["filename"]] = [value["pov"], value["gender"], value["note"]]
+        rows: list[list[Any]] = [["文件名", "視角", "性別", "備註"]]
+        rows.extend([[filename, *values] for filename, values in sorted(table.items())])
+        self._write_csv(path, rows)
+        return path
+
+    def _publish_route(self, items: list[dict[str, Any]]) -> str:
+        path = os.path.join(self.project_dir, "路线图.json")
+        data: dict[str, Any] = {"_說明": [], "文件归属": {}, "节点剧情": {}}
+        if os.path.isfile(path):
+            try:
+                with open(path, "rb") as stream:
+                    loaded = orjson.loads(stream.read())
+                if isinstance(loaded, dict):
+                    data.update(loaded)
+                else:
+                    raise AIAssistConfigurationError("existing 路线图.json must be an object")
+            except AIAssistConfigurationError:
+                raise
+            except Exception as exc:
+                raise AIAssistConfigurationError(
+                    f"cannot safely read existing 路线图.json before merge: {exc}"
+                ) from exc
+        files = data.setdefault("文件归属", {})
+        plots = data.setdefault("节点剧情", {})
+        if not isinstance(files, dict):
+            files = {}
+            data["文件归属"] = files
+        if not isinstance(plots, dict):
+            plots = {}
+            data["节点剧情"] = plots
+        for item in items:
+            value = item["value"]
+            route = value["route"]
+            plots[route] = value["summary"]
+            for filename in value["files"]:
+                files[filename] = route
+        write_json_atomic(path, data)
+        return path
+
+    def _dictionary_target(self, category: str, config: dict[str, Any]) -> tuple[str, str]:
+        list_key = {"gpt": "gpt.dict", "pre": "preDict", "post": "postDict"}[category]
+        default_name = {
+            "gpt": "AI_Assist_專案GPT字典.txt",
+            "pre": "AI_Assist_專案字典_譯前.txt",
+            "post": "AI_Assist_專案字典_譯後.txt",
+        }[category]
+        dict_cfg = config.setdefault("dictionary", {})
+        values = dict_cfg.setdefault(list_key, [])
+        if not isinstance(values, list):
+            values = []
+            dict_cfg[list_key] = values
+        for configured in values:
+            text = str(configured)
+            if text.startswith("(project_dir)"):
+                name = text.replace("(project_dir)", "", 1).lstrip("/\\")
+                if name and os.path.basename(name) == name:
+                    return name, text
+        marker = f"(project_dir){default_name}"
+        values.append(marker)
+        return default_name, marker
+
+    def _publish_dictionary(self, items: list[dict[str, Any]]) -> list[str]:
+        config = self._load_project_yaml()
+        grouped: dict[str, list[dict[str, Any]]] = {"gpt": [], "pre": [], "post": []}
+        for item in items:
+            grouped[item["value"]["category"]].append(item)
+        paths: list[str] = []
+        for category, category_items in grouped.items():
+            if not category_items:
+                continue
+            filename, _ = self._dictionary_target(category, config)
+            path = os.path.join(self.project_dir, filename)
+            existing_lines: list[str] = []
+            existing_by_source: dict[str, int] = {}
+            if os.path.isfile(path):
+                with open(path, "r", encoding="utf-8") as stream:
+                    existing_lines = stream.read().splitlines()
+                for idx, line in enumerate(existing_lines):
+                    if not line.strip() or line.lstrip().startswith(("#", "//")):
+                        continue
+                    source = line.split("\t", 1)[0].strip()
+                    if source:
+                        existing_by_source[source] = idx
+            for item in category_items:
+                value = item["value"]
+                fields = [value["source"], value["target"]]
+                if value.get("note"):
+                    fields.append(value["note"])
+                rendered = "\t".join(fields)
+                idx = existing_by_source.get(value["source"])
+                if idx is None:
+                    existing_by_source[value["source"]] = len(existing_lines)
+                    existing_lines.append(rendered)
+                else:
+                    existing_lines[idx] = rendered
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as stream:
+                stream.write("\n".join(existing_lines).rstrip() + "\n")
+            os.replace(tmp, path)
+            paths.append(path)
+        self._save_project_yaml(config)
+        return paths
+
+    def publish(self, artifact: str, submitted_items: list[dict[str, Any]]) -> dict[str, Any]:
+        self._ensure_enabled()
+        if artifact not in ARTIFACT_TYPES:
+            raise AIAssistConfigurationError(f"unsupported AI Assist artifact: {artifact}")
+        draft = self._read_draft(artifact)
+        if draft is None:
+            raise AIAssistConfigurationError(f"AI Assist {artifact} draft does not exist")
+        corpus = load_project_corpus(self.project_dir, self.config_name)
+        if draft.get("sourceHash") != corpus.source_hash:
+            raise AIAssistConfigurationError(
+                "project input changed after analysis; regenerate the draft before publishing"
+            )
+        saved_by_id = {
+            str(item.get("id", "")): item
+            for item in draft.get("items", [])
+            if isinstance(item, dict)
+        }
+        accepted: list[dict[str, Any]] = []
+        skipped: list[dict[str, Any]] = []
+        for submitted in submitted_items:
+            if not isinstance(submitted, dict):
+                continue
+            item_id = str(submitted.get("id", ""))
+            saved = saved_by_id.get(item_id)
+            if saved is None:
+                skipped.append({"id": item_id, "reason": "unknown draft item"})
+                continue
+            value_raw = submitted.get("value", saved.get("value", {}))
+            if not isinstance(value_raw, dict):
+                skipped.append({"id": item_id, "reason": "artifact value must be an object"})
+                continue
+            value = _value_from_raw(artifact, value_raw)
+            errors = _validate_value(artifact, value, corpus)
+            if not saved.get("evidence"):
+                errors.append("draft item has no verified evidence")
+            if errors:
+                skipped.append({"id": item_id, "reason": "; ".join(errors)})
+                continue
+            item = deepcopy(saved)
+            item["value"] = value
+            accepted.append(item)
+        if not accepted:
+            return {"success": True, "artifact": artifact, "published": [], "skipped": skipped, "files": []}
+        if artifact == "address":
+            files = [self._publish_address(accepted)]
+        elif artifact == "pov":
+            files = [self._publish_pov(accepted)]
+        elif artifact == "route":
+            files = [self._publish_route(accepted)]
+        else:
+            files = self._publish_dictionary(accepted)
+        accepted_by_id = {item["id"]: item for item in accepted}
+        for item in draft.get("items", []):
+            if not isinstance(item, dict) or item.get("id") not in accepted_by_id:
+                continue
+            item["value"] = accepted_by_id[item["id"]]["value"]
+            item["status"] = "published"
+            item["publishedAt"] = _utcnow()
+        write_json_atomic(self._draft_path(artifact), draft)
+        return {
+            "success": True,
+            "artifact": artifact,
+            "published": [item["id"] for item in accepted],
+            "skipped": skipped,
+            "files": files,
+            "draft": draft,
+        }

@@ -21,6 +21,7 @@ from GalTransl.AppSettings import load_app_settings, save_app_settings
 from GalTransl.DefaultProjectConfig import DEFAULT_PROJECT_CONFIG_YAML
 from GalTransl.AIAssist.cache_editor import refresh_cache_entries, write_json_atomic
 from GalTransl.AIAssist.config import AIAssistError
+from GalTransl.AIAssist.project_analysis import ProjectAnalysisService
 from GalTransl.AIAssist.service import AIAssistService
 from GalTransl.Backend.Prompts import (
     FORGAL_JSON_SYSTEM_PROMPT,
@@ -967,8 +968,11 @@ def build_handler(registry: JobRegistry):
                 return
 
             # GET /api/projects/:id/ai-assist/status
+            # GET /api/projects/:id/ai-assist/artifacts
             # POST /api/projects/:id/ai-assist/review
             # POST /api/projects/:id/ai-assist/apply
+            # POST /api/projects/:id/ai-assist/artifacts/generate
+            # POST /api/projects/:id/ai-assist/artifacts/publish
             if sub_path.startswith("/ai-assist/"):
                 action = sub_path[len("/ai-assist/"):]
                 try:
@@ -994,6 +998,27 @@ def build_handler(registry: JobRegistry):
                         self._send_json(result)
                         return
 
+                    if action == "artifacts":
+                        if self.command != "GET":
+                            self._send_json(
+                                {"error": "method not allowed"},
+                                status=HTTPStatus.METHOD_NOT_ALLOWED,
+                            )
+                            return
+                        config_name = parse_qs(urlparse(self.path).query).get(
+                            "config", ["config.yaml"]
+                        )[0]
+                        if not _is_safe_config_filename(config_name):
+                            raise ValueError("invalid config filename")
+                        project_config = _read_yaml_file(
+                            os.path.join(project_dir, config_name)
+                        )
+                        service = ProjectAnalysisService(
+                            project_dir, project_config, config_name
+                        )
+                        self._send_json(service.list_drafts())
+                        return
+
                     if self.command != "POST":
                         self._send_json(
                             {"error": "method not allowed"},
@@ -1009,8 +1034,36 @@ def build_handler(registry: JobRegistry):
                     project_config = _read_yaml_file(
                         os.path.join(project_dir, config_name)
                     )
-                    service = AIAssistService(project_dir, project_config)
                     mode = str(payload.get("mode", "repair")).strip()
+
+                    if action == "artifacts/generate":
+                        artifact = str(payload.get("artifact", "")).strip()
+                        allow_restricted = bool(payload.get("allow_restricted", False))
+                        service = ProjectAnalysisService(
+                            project_dir, project_config, config_name
+                        )
+                        from asyncio import run as run_async
+
+                        result = run_async(
+                            service.generate(
+                                artifact,
+                                allow_restricted=allow_restricted,
+                            )
+                        )
+                        self._send_json(result)
+                        return
+                    if action == "artifacts/publish":
+                        artifact = str(payload.get("artifact", "")).strip()
+                        items = payload.get("items", [])
+                        if not isinstance(items, list):
+                            raise ValueError("items must be a list")
+                        service = ProjectAnalysisService(
+                            project_dir, project_config, config_name
+                        )
+                        self._send_json(service.publish(artifact, items))
+                        return
+
+                    service = AIAssistService(project_dir, project_config)
 
                     if action == "review":
                         selections = payload.get("selections", [])

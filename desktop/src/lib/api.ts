@@ -355,6 +355,63 @@ export type AIAssistStatus = {
   models?: string[];
 };
 
+export type AIArtifactType = 'address' | 'pov' | 'route' | 'dictionary';
+
+export type AIArtifactEvidence = {
+  filename: string;
+  index: number;
+  text: string;
+};
+
+export type AIArtifactDraftItem = {
+  id: string;
+  status: 'pending' | 'human_review' | 'published';
+  confidence: number;
+  reason: string;
+  evidence: AIArtifactEvidence[];
+  value: Record<string, unknown>;
+  validationErrors: string[];
+  publishedAt?: string;
+};
+
+export type AIArtifactDraft = {
+  version: number;
+  artifact: AIArtifactType;
+  label: string;
+  sourceHash: string;
+  createdAt: string;
+  provider: string;
+  model: string;
+  reasoningEffort: string;
+  stats: {
+    totalLines: number;
+    sampledLines: number;
+    restrictedSkipped: number;
+    loaderErrors: Array<{ filename: string; error: string }>;
+  };
+  items: AIArtifactDraftItem[];
+};
+
+export type AIArtifactDescriptor = {
+  type: AIArtifactType;
+  label: string;
+  description: string;
+  draft: AIArtifactDraft | null;
+};
+
+export type AIArtifactListResponse = {
+  artifacts: AIArtifactDescriptor[];
+};
+
+export type AIArtifactPublishResponse = {
+  success: boolean;
+  artifact: AIArtifactType;
+  published: string[];
+  skipped: Array<{ id: string; reason: string }>;
+  files: string[];
+  draft?: AIArtifactDraft;
+};
+
 // ---- Route Map API types ----
 
 export type ProjectRouteMapResponse = {
@@ -821,6 +878,48 @@ export async function applyAIAssistProposals(
 ) {
   return apiRequest<AIAssistApplyResponse>(
     `/api/projects/${projectId}/ai-assist/apply`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function fetchAIArtifacts(projectId: string, configFileName = 'config.yaml') {
+  return apiRequest<AIArtifactListResponse>(
+    `/api/projects/${projectId}/ai-assist/artifacts?config=${encodeURIComponent(configFileName)}`,
+  );
+}
+
+export async function generateAIArtifact(
+  projectId: string,
+  payload: {
+    config_file_name: string;
+    artifact: AIArtifactType;
+    allow_restricted: boolean;
+  },
+) {
+  return apiRequest<AIArtifactDraft>(
+    `/api/projects/${projectId}/ai-assist/artifacts/generate`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function publishAIArtifact(
+  projectId: string,
+  payload: {
+    config_file_name: string;
+    artifact: AIArtifactType;
+    items: Array<{ id: string; value: Record<string, unknown> }>;
+  },
+) {
+  return apiRequest<AIArtifactPublishResponse>(
+    `/api/projects/${projectId}/ai-assist/artifacts/publish`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

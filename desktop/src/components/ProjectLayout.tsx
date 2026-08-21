@@ -34,6 +34,11 @@ const RouteMapPage = lazy(async () => {
   return { default: mod.RouteMapPage };
 });
 
+const ProjectAnalysisPage = lazy(async () => {
+  const mod = await import('../pages/ProjectAnalysisPage');
+  return { default: mod.ProjectAnalysisPage };
+});
+
 const CONFIG_FILE_KEY = 'galtransl-config-file';
 
 function loadConfigFileName(projectDir: string): string {
@@ -53,6 +58,7 @@ const TAB_MAP: { path: string; label: string }[] = [
   { path: 'dictionary', label: t('项目字典') },
   { path: 'names', label: t('人名翻译') },
   { path: 'routemap', label: t('路线图') },
+  { path: 'analysis', label: t('AI 專案預分析') },
 ];
 
 /** Shared context passed to every child page */
@@ -107,6 +113,7 @@ export function ProjectLayout() {
   const [dictionaryVisited, setDictionaryVisited] = useState(() => activeTab === 'dictionary');
   const [nameVisited, setNameVisited] = useState(() => activeTab === 'names');
   const [routeMapVisited, setRouteMapVisited] = useState(() => activeTab === 'routemap');
+  const [analysisVisited, setAnalysisVisited] = useState(() => activeTab === 'analysis');
   useEffect(() => {
     if (activeTab === 'cache') {
       setCacheVisited(true);
@@ -131,10 +138,17 @@ export function ProjectLayout() {
     }
   }, [activeTab]);
 
+  useEffect(() => {
+    if (activeTab === 'analysis') {
+      setAnalysisVisited(true);
+    }
+  }, [activeTab]);
+
   const shouldRenderCache = cacheVisited || activeTab === 'cache';
   const shouldRenderDictionary = dictionaryVisited || activeTab === 'dictionary';
   const shouldRenderNames = nameVisited || activeTab === 'names';
   const shouldRenderRouteMap = routeMapVisited || activeTab === 'routemap';
+  const shouldRenderAnalysis = analysisVisited || activeTab === 'analysis';
 
   return (
     <div className="project-layout">
@@ -175,6 +189,15 @@ export function ProjectLayout() {
             style={activeTab !== 'routemap' ? { display: 'none' } : undefined}
           >
             <RouteMapPage ctx={ctx} active={activeTab === 'routemap'} />
+          </div>
+        ) : null}
+        {shouldRenderAnalysis ? (
+          <div
+            className="project-layout__keep-alive"
+            hidden={activeTab !== 'analysis'}
+            style={activeTab !== 'analysis' ? { display: 'none' } : undefined}
+          >
+            <ProjectAnalysisPage ctx={ctx} />
           </div>
         ) : null}
       </Suspense>
