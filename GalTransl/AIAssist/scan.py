@@ -836,3 +836,250 @@ class ScanJobManager:
 
 
 SCAN_JOBS = ScanJobManager()
+
+
+# ---------------------------------------------------------------------------
+# AI 入典：把選取的掃描候補交給 provider 擬定譯法/備註，直接寫入專案字典。
+# 人工後續在字典管理頁維護成品，而不是對剪貼簿清單逐個手填。
+# ---------------------------------------------------------------------------
+
+ENRICH_BATCH = 8
+ENRICH_PROMPT = (
+    "你是游戏翻译术语表编辑。根据例句为每个候选词拟定固定译法与备注，只输出一个 JSON：\n"
+    '{"items":[{"term":"...","target":"...","note":"..."}]}\n'
+    "规则：\n"
+    "1. target：该词在目标语言下的固定译法；拟声词给惯用拟声写法或音译。\n"
+    "2. note：极简说明词性或用法（如 拟声词、昵称、俗语、地名），不要包含任何人称代词。\n"
+    "3. 每个候选词恰好回传一次，term 原样抄回；无法判断时 target 给空字符串。\n"
+    "除 JSON 外不要输出任何文字。"
+)
+
+
+def _coerce_enrich_items(result: Any) -> list[Any]:
+    if not isinstance(result, dict):
+        return []
+    items = result.get("items")
+    if isinstance(items, list) and items:
+        return items
+    if "term" in result:
+        return [result]
+    coerced: list[Any] = []
+    for value in result.values():
+        candidates = value if isinstance(value, list) else [value]
+        for candidate in candidates:
+            if isinstance(candidate, dict) and "term" in candidate:
+                coerced.append(candidate)
+    return coerced
+
+
+class TermEnrichJob(AIAssistBackgroundJob):
+    def __init__(self, project_dir: str, config_name: str, terms: list[dict[str, Any]]) -> None:
+        super().__init__("詞")
+        self.project_dir = project_dir
+        self.config_name = config_name
+        self.terms = terms
+        self.provider = ""
+        self.model = ""
+        self.added: list[dict[str, str]] = []
+        self.skipped: list[str] = []
+
+    def snapshot(self) -> dict[str, Any]:
+        result = super().snapshot()
+        with self.lock:
+            result.update(
+                {
+                    "provider": self.provider,
+                    "model": self.model,
+                    "added_terms": list(self.added),
+                    "skipped_terms": list(self.skipped),
+                }
+            )
+        return result
+
+
+class TermEnrichManager:
+    def __init__(self) -> None:
+        self._jobs: dict[str, TermEnrichJob] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _key(project_dir: str) -> str:
+        return os.path.normcase(os.path.abspath(project_dir))
+
+    def status(self, project_dir: str) -> dict[str, Any]:
+        with self._lock:
+            job = self._jobs.get(self._key(project_dir))
+        if job is None:
+            return {"status": "idle"}
+        return job.snapshot()
+
+    def stop(self, project_dir: str) -> dict[str, Any]:
+        with self._lock:
+            job = self._jobs.get(self._key(project_dir))
+        if job is None or job.status not in {"pending", "running"}:
+            return {"status": "idle"}
+        job.request_stop()
+        return job.snapshot()
+
+    def start(
+        self,
+        project_dir: str,
+        project_config: dict[str, Any],
+        config_name: str,
+        terms: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        cleaned: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for raw in terms:
+            if not isinstance(raw, dict):
+                continue
+            term = str(raw.get("term", "")).strip()
+            if len(term) < 2 or term in seen:
+                continue
+            seen.add(term)
+            cleaned.append({"term": term, "type": str(raw.get("type", "")).strip()})
+        if not cleaned:
+            raise AIAssistConfigurationError("no valid terms to enrich")
+        key = self._key(project_dir)
+        with self._lock:
+            existing = self._jobs.get(key)
+            if existing is not None and existing.status in {"pending", "running"}:
+                raise AIAssistConfigurationError("a term enrichment is already running for this project")
+            job = TermEnrichJob(project_dir, config_name, cleaned)
+            job.add_log("info", f"準備 AI 入典：{len(cleaned)} 個候選詞")
+            self._jobs[key] = job
+        thread = threading.Thread(
+            target=self._execute,
+            args=(job, project_config),
+            name="galtransl-ai-enrich",
+            daemon=True,
+        )
+        thread.start()
+        return job.snapshot()
+
+    def _execute(self, job: TermEnrichJob, project_config: dict[str, Any]) -> None:
+        try:
+            asyncio.run(self._run(job, project_config))
+        except Exception as exc:
+            job.mark_failed(exc)
+
+    async def _run(self, job: TermEnrichJob, project_config: dict[str, Any]) -> None:
+        job.mark_running(total_units=len(job.terms), stage="載入專案語料")
+        config = load_ai_assist_config(project_config)
+        if not bool(config.get("enabled", False)):
+            raise AIAssistConfigurationError(
+                "AI Assist is disabled; enable aiAssist.enabled in the project config"
+            )
+        with job.lock:
+            job.provider = str(config["provider"])
+            job.model = str(config["model"])
+        corpus = load_project_corpus(job.project_dir, job.config_name)
+        common = project_config.get("common", {})
+        target_language = str(common.get("language", "zh-cn")) if isinstance(common, dict) else "zh-cn"
+
+        # 一次線性掃描收集每詞至多 3 條例句
+        contexts: dict[str, list[str]] = {item["term"]: [] for item in job.terms}
+        pending = set(contexts)
+        for line in corpus.lines:
+            if not pending:
+                break
+            for term in list(pending):
+                if term in line.text:
+                    contexts[term].append(line.text[:120])
+                    if len(contexts[term]) >= 3:
+                        pending.discard(term)
+        job.add_log("info", f"已為 {sum(1 for v in contexts.values() if v)} 個詞收集例句")
+
+        entries: list[dict[str, Any]] = []
+        batches = [job.terms[i : i + ENRICH_BATCH] for i in range(0, len(job.terms), ENRICH_BATCH)]
+        async with create_provider(config, get_provider_options(config)) as provider:
+            job.add_log("info", f"AI provider 已連線：{job.provider} · {job.model}")
+            done = 0
+            for batch_index, batch in enumerate(batches):
+                if job.stop_event.is_set():
+                    break
+                job.set_progress(
+                    done,
+                    stage=f"擬定譯法（批次 {batch_index + 1}/{len(batches)}）",
+                    current_item="、".join(item["term"] for item in batch)[:40],
+                )
+                blocks = []
+                for item in batch:
+                    lines = "\n".join(f"  例句：{text}" for text in contexts.get(item["term"], []))
+                    type_note = f"（類型：{item['type']}）" if item.get("type") else ""
+                    blocks.append(f"候選詞：{item['term']}{type_note}\n{lines}")
+                user_prompt = f"目标语言：{target_language}\n\n" + "\n\n".join(blocks)
+                request_task = asyncio.ensure_future(
+                    provider.generate_json(
+                        system_prompt=ENRICH_PROMPT,
+                        user_prompt=user_prompt,
+                        output_schema={
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["items"],
+                            "properties": {"items": {"type": "array", "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["term", "target", "note"],
+                                "properties": {
+                                    "term": {"type": "string"},
+                                    "target": {"type": "string"},
+                                    "note": {"type": "string"},
+                                },
+                            }}},
+                        },
+                    )
+                )
+                parsed: dict[str, Any] | None
+                try:
+                    while not request_task.done():
+                        if job.stop_event.is_set():
+                            request_task.cancel()
+                            await asyncio.gather(request_task, return_exceptions=True)
+                            break
+                        await asyncio.wait({request_task}, timeout=0.2)
+                    if job.stop_event.is_set():
+                        break
+                    parsed = await request_task
+                except Exception as exc:
+                    parsed = None
+                    job.add_log("warning", f"批次 {batch_index + 1} 失敗：{exc}")
+                requested = {item["term"] for item in batch}
+                if parsed is not None:
+                    for raw in _coerce_enrich_items(parsed):
+                        if not isinstance(raw, dict):
+                            continue
+                        term = str(raw.get("term", "")).strip()
+                        target = str(raw.get("target", "")).strip()
+                        note = str(raw.get("note", "")).strip()
+                        if term not in requested:
+                            continue
+                        requested.discard(term)
+                        if not target:
+                            with job.lock:
+                                job.skipped.append(term)
+                            continue
+                        entries.append(
+                            {"value": {"source": term, "target": target, "category": "gpt", "note": note}}
+                        )
+                        with job.lock:
+                            job.added.append({"term": term, "target": target, "note": note})
+                for missing in sorted(requested):
+                    with job.lock:
+                        job.skipped.append(missing)
+                done += len(batch)
+                job.set_progress(done, stage=f"擬定譯法（批次 {batch_index + 1}/{len(batches)}）")
+
+        if entries:
+            from GalTransl.AIAssist.project_analysis import ProjectAnalysisService
+
+            publisher = ProjectAnalysisService(job.project_dir, project_config, job.config_name)
+            paths = publisher._publish_dictionary(entries)
+            job.add_log("success", f"已寫入字典：{'、'.join(os.path.basename(p) for p in paths)}")
+        if job.stop_event.is_set():
+            job.mark_stopped(f"AI 入典已停止；已寫入 {len(entries)} 詞")
+        else:
+            job.mark_completed(f"AI 入典完成：寫入 {len(entries)} 詞、跳過 {len(job.skipped)} 詞")
+
+
+ENRICH_JOBS = TermEnrichManager()

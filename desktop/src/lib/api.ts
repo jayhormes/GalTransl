@@ -397,6 +397,13 @@ export type AIScanStatus = AIAssistJobStatus & {
   terms_found?: number;
 };
 
+export type AIScanEnrichStatus = AIAssistJobStatus & {
+  provider?: string;
+  model?: string;
+  added_terms?: Array<{ term: string; target: string; note: string }>;
+  skipped_terms?: string[];
+};
+
 export type AIScanTerm = {
   term: string;
   canonical: string;
@@ -1039,6 +1046,32 @@ export async function startAIScan(
 
 export async function stopAIScan(projectId: string) {
   return apiRequest<AIScanStatus>(`/api/projects/${projectId}/ai-assist/scan/stop`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+}
+
+export async function startAIScanEnrich(
+  projectId: string,
+  payload: {
+    config_file_name: string;
+    terms: Array<{ term: string; type?: string }>;
+  } & AIAssistProfilePayload,
+) {
+  return apiRequest<AIScanEnrichStatus>(`/api/projects/${projectId}/ai-assist/scan/enrich/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAIScanEnrichStatus(projectId: string) {
+  return apiRequest<AIScanEnrichStatus>(`/api/projects/${projectId}/ai-assist/scan/enrich/status`);
+}
+
+export async function stopAIScanEnrich(projectId: string) {
+  return apiRequest<AIScanEnrichStatus>(`/api/projects/${projectId}/ai-assist/scan/enrich/stop`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({}),

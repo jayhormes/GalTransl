@@ -664,3 +664,65 @@
   color: var(--color-text-secondary);
   opacity: 0.8;
 }
+
+/* AI 入典：候補勾選與批次動作列 */
+.ai-scan-term {
+  cursor: default;
+}
+
+.ai-scan-term__check {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--color-accent, #2f6feb);
+  cursor: pointer;
+}
+
+.ai-scan-term__check:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ai-scan-term__body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.ai-scan-term__body:disabled {
+  cursor: default;
+}
+
+.ai-scan-enrich-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-surface-strong);
+  font-size: 13px;
+}
+
+.ai-scan-enrich-bar__clear {
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.ai-scan-enrich-bar__hint {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}

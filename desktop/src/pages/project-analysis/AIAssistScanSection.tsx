@@ -5,13 +5,17 @@ import { CustomSelect } from '../../components/CustomSelect';
 import { Panel } from '../../components/Panel';
 import { InlineFeedback } from '../../components/page-state';
 import {
+  fetchAIScanEnrichStatus,
   fetchAIScanResults,
   fetchAIScanStatus,
   fetchProjectFiles,
   getAIAssistProfilePayload,
   startAIScan,
+  startAIScanEnrich,
   stopAIScan,
+  stopAIScanEnrich,
   type AIAssistProfilePayload,
+  type AIScanEnrichStatus,
   type AIScanMode,
   type AIScanResults,
   type AIScanStatus,
@@ -37,6 +41,9 @@ export function AIAssistScanSection({ projectId, configFileName }: AIAssistScanS
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const previousStatusRef = useRef<string>('');
+  const [selectedTerms, setSelectedTerms] = useState<Set<string>>(new Set());
+  const [enrichStatus, setEnrichStatus] = useState<AIScanEnrichStatus | null>(null);
+  const previousEnrichRef = useRef<string>('');
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -148,6 +155,94 @@ export function AIAssistScanSection({ projectId, configFileName }: AIAssistScanS
     }
   };
 
+  // ── AI 入典：勾選候補 → provider 擬定譯法/備註 → 直接寫入專案字典 ──
+  const enrichRunning = enrichStatus?.status === 'running' || enrichStatus?.status === 'pending';
+
+  const refreshEnrichStatus = useCallback(async () => {
+    try {
+      setEnrichStatus(await fetchAIScanEnrichStatus(projectId));
+    } catch {
+      // 後端未啟動時靜默
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!enrichRunning) return;
+    const timer = window.setInterval(() => { void refreshEnrichStatus(); }, 2000);
+    return () => window.clearInterval(timer);
+  }, [enrichRunning, refreshEnrichStatus]);
+
+  useEffect(() => {
+    const current = enrichStatus?.status ?? '';
+    const previous = previousEnrichRef.current;
+    previousEnrichRef.current = current;
+    if (
+      (previous === 'running' || previous === 'pending')
+      && (current === 'completed' || current === 'stopped' || current === 'failed')
+    ) {
+      if (current === 'completed') {
+        const added = enrichStatus?.added_terms?.length ?? 0;
+        const skipped = enrichStatus?.skipped_terms?.length ?? 0;
+        setInfo(t('AI 入典完成：寫入 {0} 詞、跳過 {1} 詞；請到字典管理頁校閱', added, skipped));
+      }
+      setSelectedTerms(new Set());
+      void loadResults();
+    }
+  }, [enrichStatus, loadResults]);
+
+  const toggleTerm = (term: string) => {
+    setSelectedTerms((current) => {
+      const next = new Set(current);
+      if (next.has(term)) next.delete(term);
+      else next.add(term);
+      return next;
+    });
+  };
+
+  const selectAllUnlisted = (items: AIScanTerm[]) => {
+    setSelectedTerms((current) => {
+      const next = new Set(current);
+      for (const item of items) {
+        if (!item.in_dict) next.add(item.term);
+      }
+      return next;
+    });
+  };
+
+  const handleEnrich = useCallback(async () => {
+    if (selectedTerms.size === 0) return;
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    try {
+      const typeByTerm = new Map<string, string>();
+      for (const entity of results?.entities ?? []) {
+        if (entity.type) typeByTerm.set(entity.term, entity.type);
+      }
+      const terms = Array.from(selectedTerms).map((term) => ({
+        term,
+        ...(typeByTerm.has(term) ? { type: typeByTerm.get(term) } : {}),
+      }));
+      setEnrichStatus(await startAIScanEnrich(projectId, {
+        config_file_name: configFileName,
+        terms,
+        ...getAIAssistProfilePayload(projectId),
+      }));
+    } catch (err) {
+      setError(normalizeError(err, t('AI 入典啟動失敗')));
+    } finally {
+      setBusy(false);
+    }
+  }, [configFileName, projectId, results, selectedTerms]);
+
+  const handleEnrichStop = useCallback(async () => {
+    try {
+      setEnrichStatus(await stopAIScanEnrich(projectId));
+    } catch (err) {
+      setError(normalizeError(err, t('停止 AI 入典失敗')));
+    }
+  }, [projectId]);
+
   const openExample = (filename: string, index: number) => {
     const query = new URLSearchParams({ file: filename, index: String(index) });
     navigate(`/project/${projectId}/cache?${query.toString()}`);
@@ -236,28 +331,68 @@ export function AIAssistScanSection({ projectId, configFileName }: AIAssistScanS
         </div>
       ) : null}
 
+      {(results?.terms.length || results?.entities.length) ? (
+        <div className="ai-scan-enrich-bar">
+          <span>{t('已勾選 {0} 個候補', selectedTerms.size)}</span>
+          <Button
+            variant="primary"
+            disabled={busy || enrichRunning || selectedTerms.size === 0}
+            onClick={() => void handleEnrich()}
+          >
+            {enrichRunning ? t('入典中…') : t('AI 入典（{0}）', selectedTerms.size)}
+          </Button>
+          {selectedTerms.size > 0 ? (
+            <button type="button" className="ai-scan-enrich-bar__clear" onClick={() => setSelectedTerms(new Set())}>
+              {t('清除勾選')}
+            </button>
+          ) : null}
+          <span className="ai-scan-enrich-bar__hint">
+            {t('勾選候補後由 AI 擬定譯法與備註直接寫入專案字典；成品到字典管理頁維護')}
+          </span>
+        </div>
+      ) : null}
+
+      {enrichStatus && enrichStatus.status !== 'idle' ? (
+        <AIAssistJobMonitor
+          status={enrichStatus}
+          title={t('AI 入典進度')}
+          stopBusy={busy}
+          onStop={() => void handleEnrichStop()}
+        />
+      ) : null}
+
       {results?.terms.length ? (
         <section className="ai-scan-results">
           <header>
             <h3>{t('語彙候補 ({0})', results.terms.length)}</h3>
+            <button type="button" onClick={() => selectAllUnlisted(results.terms)}>{t('全選未入典')}</button>
             <button type="button" onClick={() => void copyUnlistedTerms(results.terms)}>{t('複製未入典')}</button>
           </header>
           <div className="ai-scan-terms">
             {results.terms.map((item) => {
               const example = item.examples[0];
               return (
-                <button
-                  type="button"
-                  key={item.canonical || item.term}
-                  className="ai-scan-term"
-                  disabled={!example}
-                  onClick={() => { if (example) openExample(example.filename, example.index); }}
-                  title={example ? t('跳转到 {0} #{1}', example.filename, example.index) : item.term}
-                >
-                  <span className="ai-scan-term__text">{item.term}</span>
-                  <span className="ai-scan-term__count">×{item.count}</span>
-                  {item.in_dict ? <span className="ai-scan-term__dict">{t('已入典')}</span> : null}
-                </button>
+                <div key={item.canonical || item.term} className="ai-scan-term">
+                  <input
+                    type="checkbox"
+                    className="ai-scan-term__check"
+                    disabled={item.in_dict || enrichRunning}
+                    checked={selectedTerms.has(item.term)}
+                    onChange={() => toggleTerm(item.term)}
+                    aria-label={t('勾選 {0}', item.term)}
+                  />
+                  <button
+                    type="button"
+                    className="ai-scan-term__body"
+                    disabled={!example}
+                    onClick={() => { if (example) openExample(example.filename, example.index); }}
+                    title={example ? t('跳转到 {0} #{1}', example.filename, example.index) : item.term}
+                  >
+                    <span className="ai-scan-term__text">{item.term}</span>
+                    <span className="ai-scan-term__count">×{item.count}</span>
+                    {item.in_dict ? <span className="ai-scan-term__dict">{t('已入典')}</span> : null}
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -268,29 +403,39 @@ export function AIAssistScanSection({ projectId, configFileName }: AIAssistScanS
         <section className="ai-scan-results">
           <header>
             <h3>{t('專名候補 ({0})', results.entities.length)}</h3>
+            <button type="button" onClick={() => selectAllUnlisted(results.entities)}>{t('全選未入典')}</button>
             <button type="button" onClick={() => void copyUnlistedTerms(results.entities)}>{t('複製未入典')}</button>
           </header>
           <div className="ai-scan-terms">
             {results.entities.map((item) => {
               const example = item.examples[0];
               return (
-                <button
-                  type="button"
-                  key={`entity-${item.canonical}`}
-                  className="ai-scan-term"
-                  disabled={!example}
-                  onClick={() => { if (example) openExample(example.filename, example.index); }}
-                  title={example ? t('跳转到 {0} #{1}', example.filename, example.index) : item.term}
-                >
-                  {item.type ? (
-                    <span className={`ai-scan-term__type ai-scan-term__type--${item.type}`}>
-                      {item.type === 'person' ? t('人') : item.type === 'location' ? t('地') : item.type === 'organization' ? t('組') : t('物')}
-                    </span>
-                  ) : null}
-                  <span className="ai-scan-term__text">{item.term}</span>
-                  <span className="ai-scan-term__count">×{item.count}</span>
-                  {item.in_dict ? <span className="ai-scan-term__dict">{t('已入典')}</span> : null}
-                </button>
+                <div key={`entity-${item.canonical}`} className="ai-scan-term">
+                  <input
+                    type="checkbox"
+                    className="ai-scan-term__check"
+                    disabled={item.in_dict || enrichRunning}
+                    checked={selectedTerms.has(item.term)}
+                    onChange={() => toggleTerm(item.term)}
+                    aria-label={t('勾選 {0}', item.term)}
+                  />
+                  <button
+                    type="button"
+                    className="ai-scan-term__body"
+                    disabled={!example}
+                    onClick={() => { if (example) openExample(example.filename, example.index); }}
+                    title={example ? t('跳转到 {0} #{1}', example.filename, example.index) : item.term}
+                  >
+                    {item.type ? (
+                      <span className={`ai-scan-term__type ai-scan-term__type--${item.type}`}>
+                        {item.type === 'person' ? t('人') : item.type === 'location' ? t('地') : item.type === 'organization' ? t('組') : t('物')}
+                      </span>
+                    ) : null}
+                    <span className="ai-scan-term__text">{item.term}</span>
+                    <span className="ai-scan-term__count">×{item.count}</span>
+                    {item.in_dict ? <span className="ai-scan-term__dict">{t('已入典')}</span> : null}
+                  </button>
+                </div>
               );
             })}
           </div>

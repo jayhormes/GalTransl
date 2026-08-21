@@ -1060,3 +1060,83 @@ class AnalysisBatchingTests(unittest.TestCase):
         FakeAnalysisProvider.generate_json = staticmethod(lambda **kw: same(**kw))
         draft2 = asyncio.run(service.generate("address"))
         self.assertEqual(len(draft2["items"]), 1)
+
+
+class FakeEnrichProvider:
+    def __init__(self, config, options) -> None:
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    async def status(self):
+        return {"available": True}
+
+    async def generate_json(self, *, system_prompt, user_prompt, output_schema):
+        import json as _json
+
+        items = []
+        for line in user_prompt.splitlines():
+            if line.startswith("候選詞："):
+                term = line[len("候選詞："):].split("（")[0].strip()
+                if term == "ダメ詞":
+                    items.append({"term": term, "target": "", "note": ""})  # 無法判斷 → 跳過
+                else:
+                    items.append({"term": term, "target": f"譯{term}", "note": "測試詞"})
+        return {"items": items}
+
+
+class TermEnrichTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.project_dir = self.tmp.name
+        os.makedirs(os.path.join(self.project_dir, "gt_input"), exist_ok=True)
+        self.config = project_config()
+        self.config["aiAssist"]["provider"] = "fake-enrich"
+        with open(os.path.join(self.project_dir, "config.yaml"), "w", encoding="utf-8") as stream:
+            safe_dump(self.config, stream, allow_unicode=True, sort_keys=False)
+        with open(os.path.join(self.project_dir, "gt_input", "scene.json"), "wb") as stream:
+            stream.write(orjson.dumps([
+                {"index": 1, "name": "凜", "message": "ぬぷぬぷと音がした"},
+                {"index": 2, "name": "凜", "message": "聖ミルフィーユ学園へ"},
+                {"index": 3, "message": "ダメ詞がある"},
+            ]))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_enrich_writes_dictionary_and_wires_config(self) -> None:
+        import time
+        from GalTransl.AIAssist.providers.base import register_provider
+        from GalTransl.AIAssist.scan import TermEnrichManager
+
+        register_provider("fake-enrich", FakeEnrichProvider)
+        manager = TermEnrichManager()
+        manager.start(self.project_dir, self.config, "config.yaml", [
+            {"term": "ぬぷぬぷ"},
+            {"term": "聖ミルフィーユ学園", "type": "location"},
+            {"term": "ダメ詞"},
+            {"term": "幻覺詞不在原文"},  # 沒例句仍會送出，由假 provider 回傳處置
+        ])
+        for _ in range(100):
+            status = manager.status(self.project_dir)
+            if status["status"] in {"completed", "failed", "stopped"}:
+                break
+            time.sleep(0.05)
+        self.assertEqual(status["status"], "completed")
+        added = {item["term"]: item for item in status["added_terms"]}
+        self.assertIn("ぬぷぬぷ", added)
+        self.assertEqual(added["ぬぷぬぷ"]["target"], "譯ぬぷぬぷ")
+        self.assertIn("ダメ詞", status["skipped_terms"])  # target 空 → 跳過
+
+        dict_path = os.path.join(self.project_dir, "AI_Assist_專案GPT字典.txt")
+        self.assertTrue(os.path.isfile(dict_path))
+        content = open(dict_path, encoding="utf-8").read()
+        self.assertIn("ぬぷぬぷ\t譯ぬぷぬぷ\t測試詞", content)
+        self.assertNotIn("ダメ詞", content)
+        with open(os.path.join(self.project_dir, "config.yaml"), encoding="utf-8") as stream:
+            saved = safe_load(stream)
+        self.assertIn("(project_dir)AI_Assist_專案GPT字典.txt", saved["dictionary"]["gpt.dict"])

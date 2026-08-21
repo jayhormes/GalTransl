@@ -1058,6 +1058,18 @@ def build_handler(registry: JobRegistry):
                         self._send_json(PROJECT_ANALYSIS_JOBS.status(project_dir))
                         return
 
+                    if action == "scan/enrich/status":
+                        if self.command != "GET":
+                            self._send_json(
+                                {"error": "method not allowed"},
+                                status=HTTPStatus.METHOD_NOT_ALLOWED,
+                            )
+                            return
+                        from GalTransl.AIAssist.scan import ENRICH_JOBS
+
+                        self._send_json(ENRICH_JOBS.status(project_dir))
+                        return
+
                     if action == "scan/status":
                         if self.command != "GET":
                             self._send_json(
@@ -1223,6 +1235,23 @@ def build_handler(registry: JobRegistry):
                         from GalTransl.AIAssist.scan import SCAN_JOBS
 
                         self._send_json(SCAN_JOBS.stop(project_dir))
+                        return
+                    if action == "scan/enrich/start":
+                        enrich_terms = payload.get("terms")
+                        if not isinstance(enrich_terms, list) or not enrich_terms:
+                            raise ValueError("terms must be a non-empty list")
+                        from GalTransl.AIAssist.scan import ENRICH_JOBS
+
+                        self._send_json(
+                            ENRICH_JOBS.start(
+                                project_dir, project_config, config_name, enrich_terms
+                            )
+                        )
+                        return
+                    if action == "scan/enrich/stop":
+                        from GalTransl.AIAssist.scan import ENRICH_JOBS
+
+                        self._send_json(ENRICH_JOBS.stop(project_dir))
                         return
 
                     service = AIAssistService(project_dir, project_config)
