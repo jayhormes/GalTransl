@@ -264,7 +264,7 @@ export function ProjectAnalysisPage({ ctx }: { ctx: ProjectPageContext }) {
             setAssistProfileState(value);
           }}
         >
-          <option value="">{t('依 AI Assist 設定（Codex 等）')}</option>
+          <option value="">{t('依專案 YAML 設定（進階）')}</option>
           {profileNames.map((name) => (
             <option key={name} value={name}>{name}</option>
           ))}

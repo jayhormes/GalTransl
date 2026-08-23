@@ -922,7 +922,18 @@ export async function fetchProjectProblems(projectId: string) {
   return apiRequest<ProjectProblemsResponse>(`/api/projects/${projectId}/problems`);
 }
 
-export async function fetchAIAssistStatus(projectId: string, configFileName = 'config.yaml') {
+export async function fetchAIAssistStatus(
+  projectId: string,
+  configFileName = 'config.yaml',
+  profile?: AIAssistProfilePayload,
+) {
+  if (profile && (profile.backend_profile || profile.backend_profile_data)) {
+    return apiRequest<AIAssistStatus>(`/api/projects/${projectId}/ai-assist/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ config_file_name: configFileName, ...profile }),
+    });
+  }
   return apiRequest<AIAssistStatus>(
     `/api/projects/${projectId}/ai-assist/status?config=${encodeURIComponent(configFileName)}`,
   );
@@ -1267,6 +1278,23 @@ export async function fetchBackendProfile(name: string) {
   return { name, profile } satisfies BackendProfileResponse;
 }
 
+/** 把 profile 變更同步到後端全域檔（最佳努力）：讓伺服器端也能以名稱解析 profile。 */
+async function syncBackendProfileToServer(name: string, profile: Record<string, unknown> | null) {
+  try {
+    if (profile) {
+      await apiRequest(`/api/backend-profiles/${encodeURIComponent(name)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile }),
+      });
+    } else {
+      await apiRequest(`/api/backend-profiles/${encodeURIComponent(name)}`, { method: 'DELETE' });
+    }
+  } catch {
+    // 伺服器未啟動或同步失敗時忽略；localStorage 仍是前端的資料來源
+  }
+}
+
 export async function createBackendProfile(name: string, profile: Record<string, unknown>) {
   const trimmedName = name.trim();
   if (!trimmedName) {
@@ -1275,6 +1303,7 @@ export async function createBackendProfile(name: string, profile: Record<string,
   const profiles = readBackendProfilesStorage();
   profiles[trimmedName] = cloneBackendProfile(profile);
   writeBackendProfilesStorage(profiles);
+  await syncBackendProfileToServer(trimmedName, profiles[trimmedName]);
   return { success: true, name: trimmedName };
 }
 
@@ -1296,7 +1325,30 @@ export async function deleteBackendProfile(name: string) {
   if (getDefaultBackendProfile() === trimmedName) {
     setDefaultBackendProfile('');
   }
+  await syncBackendProfileToServer(trimmedName, null);
   return { success: true, name: trimmedName };
+}
+
+// ---- Backend Profile connection test ----
+
+export type BackendProfileTestResult = {
+  backend: string;
+  ok: boolean;
+  available: boolean;
+  provider?: string;
+  model?: string;
+  models?: string[];
+  supportedReasoningEfforts?: string[];
+  error?: string;
+};
+
+/** 逐區段測試 profile 連線（AppServer / OpenAI-Compatible / SakuraLLM）。 */
+export async function testBackendProfile(profile: Record<string, unknown>) {
+  return apiRequest<{ results: BackendProfileTestResult[] }>('/api/backend-profiles/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile }),
+  });
 }
 
 // ---- OpenAI-Compatible model list query ----
@@ -1408,6 +1460,17 @@ export function getBackendProfile(name: string): Record<string, unknown> | null 
 
 export function getBackendProfileNames(): string[] {
   return Object.keys(readBackendProfilesStorage());
+}
+
+/** 翻譯可用的 profile：至少要有 OpenAI-Compatible 或 SakuraLLM 區段（AppServer 僅 AI Assist 可用）。 */
+export function isTranslationBackendProfile(profile: Record<string, unknown> | null | undefined): boolean {
+  return Boolean(profile && ('OpenAI-Compatible' in profile || 'SakuraLLM' in profile));
+}
+
+/** 翻譯後端下拉選單用的名單：排除只有 AppServer（Codex）的 AI Assist 專用 profile。 */
+export function getTranslationBackendProfileNames(): string[] {
+  const profiles = readBackendProfilesStorage();
+  return Object.keys(profiles).filter((name) => isTranslationBackendProfile(profiles[name]));
 }
 
 export function resolveSelectedBackendProfile(projectDir: string): { name: string; profile: Record<string, unknown> | null } {

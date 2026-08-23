@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
@@ -9,6 +10,19 @@ from GalTransl.AIAssist.config import (
     AIAssistProviderError,
 )
 from GalTransl.AIAssist.providers.base import AIAssistProvider
+
+LOGGER = logging.getLogger("GalTransl")
+
+# 推理模型 think 吃光額度時的自動升級上限
+_MAX_TOKENS_CEILING = 65536
+
+
+class AIAssistTruncatedOutputError(AIAssistProviderError):
+    """輸出被 completion 額度截斷（think 未收尾或內容為空）；可加大額度重試。"""
+
+
+class AIAssistNonJsonOutputError(AIAssistProviderError):
+    """模型回了散文／Markdown 而非 JSON；可附糾正指示重試。"""
 
 
 def _strip_json_fence(text: str) -> str:
@@ -48,7 +62,7 @@ def parse_json_content(content: str) -> dict[str, Any]:
     """
     text = _strip_json_fence(str(content or ""))
     if not text or text.lstrip().startswith("<think>"):
-        raise AIAssistProviderError(
+        raise AIAssistTruncatedOutputError(
             "AI Assist endpoint returned reasoning without a final answer "
             "(likely max_tokens exhausted inside <think>); raise maxTokens or use a larger budget"
         )
@@ -57,12 +71,12 @@ def parse_json_content(content: str) -> dict[str, Any]:
     except Exception:
         objects = _scan_json_objects(text)
         if not objects:
-            raise AIAssistProviderError(
+            raise AIAssistNonJsonOutputError(
                 f"AI Assist endpoint returned non-JSON content: {text[:120]!r}"
             )
         parsed = max(objects, key=lambda obj: len(json.dumps(obj, ensure_ascii=False)))
     if not isinstance(parsed, dict):
-        raise AIAssistProviderError("AI Assist output must be a JSON object")
+        raise AIAssistNonJsonOutputError("AI Assist output must be a JSON object")
     return parsed
 
 
@@ -76,7 +90,7 @@ class OpenAICompatibleProvider(AIAssistProvider):
         self.use_response_format = bool(options.get("responseFormat", True))
         self.send_reasoning_effort = bool(options.get("sendReasoningEffort", True))
         # 推理模型的 think 会占用 completion 额度；上限太低时 think 没收尾、拿不到答案
-        self.max_tokens = max(256, int(options.get("maxTokens", 8192)))
+        self.max_tokens = max(256, int(options.get("maxTokens", 16384)))
         self._client = None
         if not self.endpoint:
             raise AIAssistConfigurationError(
@@ -130,40 +144,87 @@ class OpenAICompatibleProvider(AIAssistProvider):
         output_schema: dict[str, Any],
     ) -> dict[str, Any]:
         await self.start()
-        kwargs: dict[str, Any] = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "max_tokens": self.max_tokens,
-        }
-        if self.effort and self.send_reasoning_effort:
-            kwargs["reasoning_effort"] = self.effort
-        if self.use_response_format:
-            kwargs["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "galtransl_ai_assist",
-                    "strict": True,
-                    "schema": output_schema,
-                },
+        max_tokens = self.max_tokens
+        corrective_used = False
+        # response_format 不保證被端點尊重（MiniMax 等會直接回 Markdown 報告，
+        # 或用自創的 key 包 items），system prompt 一律明文要求純 JSON 並附上 schema
+        messages: list[dict[str, str]] = [
+            {
+                "role": "system",
+                "content": system_prompt
+                + "\n輸出格式：只輸出一個符合以下 JSON Schema 的 JSON object，"
+                + "不要 Markdown、標題、說明文字或程式碼圍欄。\nJSON Schema："
+                + json.dumps(output_schema, ensure_ascii=False),
+            },
+            {"role": "user", "content": user_prompt},
+        ]
+        while True:
+            kwargs: dict[str, Any] = {
+                "model": self.model,
+                "messages": list(messages),
+                "max_tokens": max_tokens,
             }
-        try:
-            response = await self._client.chat.completions.create(**kwargs)
-        except Exception as exc:
-            # 部分相容端點不接受 response_format：自動退回無格式重試一次
-            if "response_format" in kwargs:
-                kwargs.pop("response_format", None)
-                try:
-                    response = await self._client.chat.completions.create(**kwargs)
-                except Exception as retry_exc:
+            if self.effort and self.send_reasoning_effort:
+                kwargs["reasoning_effort"] = self.effort
+            if self.use_response_format:
+                kwargs["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "galtransl_ai_assist",
+                        "strict": True,
+                        "schema": output_schema,
+                    },
+                }
+            try:
+                response = await self._client.chat.completions.create(**kwargs)
+            except Exception as exc:
+                # 部分相容端點不接受 response_format：自動退回無格式重試一次
+                if "response_format" in kwargs:
+                    kwargs.pop("response_format", None)
+                    try:
+                        response = await self._client.chat.completions.create(**kwargs)
+                    except Exception as retry_exc:
+                        raise AIAssistProviderError(
+                            f"AI Assist endpoint request failed: {retry_exc}"
+                        ) from retry_exc
+                else:
                     raise AIAssistProviderError(
-                        f"AI Assist endpoint request failed: {retry_exc}"
-                    ) from retry_exc
-            else:
-                raise AIAssistProviderError(f"AI Assist endpoint request failed: {exc}") from exc
-        content = response.choices[0].message.content
-        if not isinstance(content, str):
-            raise AIAssistProviderError("AI Assist endpoint returned no text")
-        return parse_json_content(content)
+                        f"AI Assist endpoint request failed: {exc}"
+                    ) from exc
+            content = response.choices[0].message.content
+            try:
+                if not isinstance(content, str):
+                    raise AIAssistTruncatedOutputError(
+                        "AI Assist endpoint returned no text"
+                    )
+                return parse_json_content(content)
+            except AIAssistTruncatedOutputError:
+                # 推理模型 think 吃光 completion 額度：自動加大上限重試
+                escalated = min(max(max_tokens * 4, 32768), _MAX_TOKENS_CEILING)
+                if escalated <= max_tokens:
+                    raise
+                LOGGER.warning(
+                    "AI Assist output truncated at max_tokens=%s; retrying with %s",
+                    max_tokens,
+                    escalated,
+                )
+                max_tokens = escalated
+            except AIAssistNonJsonOutputError:
+                # 模型無視格式指示回了散文／Markdown：附上原回覆與 schema 糾正重試一次
+                if corrective_used:
+                    raise
+                corrective_used = True
+                LOGGER.warning(
+                    "AI Assist returned non-JSON output; retrying with corrective instruction"
+                )
+                messages = messages + [
+                    {"role": "assistant", "content": str(content)[:2000]},
+                    {
+                        "role": "user",
+                        "content": (
+                            "上一則回覆不是 JSON。請重新輸出：只允許一個符合以下 JSON Schema 的 "
+                            "JSON object，不要任何其他文字、標題或程式碼圍欄。\n"
+                            + json.dumps(output_schema, ensure_ascii=False)
+                        ),
+                    },
+                ]

@@ -16,19 +16,23 @@ type BackendConfigEditorProps = {
   readOnly?: boolean;
   /** Optional proxy config (e.g., project-level proxy) to use when fetching the model list. */
   proxy?: { http?: string; https?: string } | null;
+  /** 顯示「AI Assist · App Server」類型（僅翻譯後端設定頁；翻譯本身不支援此協定）。 */
+  allowAppServer?: boolean;
 };
 
-export function BackendConfigEditor({ config, onChange, readOnly = false, proxy = null }: BackendConfigEditorProps) {
+export function BackendConfigEditor({ config, onChange, readOnly = false, proxy = null, allowAppServer = false }: BackendConfigEditorProps) {
   const hasOai = 'OpenAI-Compatible' in config;
   const hasSakura = 'SakuraLLM' in config;
+  const hasAppServer = 'AppServer' in config;
 
   const oaiConfig = (config?.['OpenAI-Compatible'] || {}) as Record<string, unknown>;
   const sakuraConfig = (config?.['SakuraLLM'] || {}) as Record<string, unknown>;
+  const appServerConfig = (config?.AppServer || {}) as Record<string, unknown>;
 
   const tokens = (Array.isArray(oaiConfig.tokens) ? oaiConfig.tokens : []) as TokenEntry[];
 
   // Toggle backend type presence
-  const toggleBackendType = useCallback((type: 'OpenAI-Compatible' | 'SakuraLLM', enabled: boolean) => {
+  const toggleBackendType = useCallback((type: 'OpenAI-Compatible' | 'SakuraLLM' | 'AppServer', enabled: boolean) => {
     if (readOnly) return;
     if (enabled) {
       if (type === 'OpenAI-Compatible') {
@@ -41,6 +45,17 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
             globalRequestRPM: 0,
             apiTimeout: 300,
             apiErrorWait: 'auto',
+          },
+        });
+      } else if (type === 'AppServer') {
+        onChange({
+          ...config,
+          AppServer: {
+            command: 'codex',
+            args: ['app-server'],
+            model: 'gpt-5.6-luna',
+            reasoningEffort: 'max',
+            validateModel: true,
           },
         });
       } else {
@@ -58,6 +73,12 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
       onChange(next);
     }
   }, [config, onChange, readOnly]);
+
+  // Update a single key in AppServer section
+  const updateAppServer = useCallback((key: string, value: unknown) => {
+    if (readOnly) return;
+    onChange({ ...config, AppServer: { ...appServerConfig, [key]: value } });
+  }, [config, appServerConfig, onChange, readOnly]);
 
   // Update a single key in OpenAI-Compatible section
   const updateOai = useCallback((key: string, value: unknown) => {
@@ -185,7 +206,24 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
             />
             <span>{tr('Sakura 本地模型')}</span>
           </label>
+          {(allowAppServer || hasAppServer) && (
+            <label className="toggle-checkbox">
+              <input
+                type="checkbox"
+                disabled={readOnly}
+                checked={hasAppServer}
+                onChange={(e) => toggleBackendType('AppServer', e.target.checked)}
+              />
+              <span>{tr('App Server（Codex，仅 AI Assist）')}</span>
+            </label>
+          )}
         </div>
+        <span className="field__hint">
+          {tr('可复选：翻译时由项目选用的翻译引擎决定读取哪一段（GPT 引擎读 OpenAI 兼容、Sakura 引擎读 Sakura 段）；AI Assist 按 App Server → OpenAI 兼容 → Sakura 的顺序取用。单一后端只勾一项即可。')}
+        </span>
+        {(allowAppServer || hasAppServer) && (
+          <span className="field__hint">{tr('App Server 是 JSONL/stdio 协定，仅供 AI Assist 使用；翻译任务会忽略此类型。')}</span>
+        )}
       </label>
 
       {/* OpenAI-Compatible section */}
@@ -464,6 +502,66 @@ export function BackendConfigEditor({ config, onChange, readOnly = false, proxy 
               onChange={(e) => updateSakura('rewriteModelName', e.target.value)}
             />
             <span className="field__hint">{tr('使用 ollama 时需修改此项')}</span>
+          </label>
+        </>
+      )}
+
+      {/* AppServer section (AI Assist only) */}
+      {hasAppServer && (
+        <>
+          <h3 className="config-section-title" style={{ marginTop: (hasOai || hasSakura) ? '24px' : undefined }}>
+            {tr('App Server（Codex，仅 AI Assist）')}
+          </h3>
+          <label className="field">
+            <span>{tr('启动指令')}</span>
+            <input
+              disabled={readOnly}
+              type="text"
+              value={String(appServerConfig.command ?? '')}
+              onChange={(e) => updateAppServer('command', e.target.value)}
+              placeholder="codex"
+            />
+            <span className="field__hint">{tr('可替换成其他兼容 JSONL/stdio 协定的工具')}</span>
+          </label>
+          <label className="field">
+            <span>{tr('启动参数')}</span>
+            <textarea
+              disabled={readOnly}
+              rows={3}
+              value={(Array.isArray(appServerConfig.args) ? appServerConfig.args : []).map(String).join('\n')}
+              onChange={(e) => updateAppServer('args', e.target.value.split('\n').map((v) => v.trim()).filter(Boolean))}
+              placeholder={'app-server'}
+            />
+            <span className="field__hint">{tr('每行一个参数，不经 shell 展开。')}</span>
+          </label>
+          <label className="field">
+            <span>{tr('模型名称')}</span>
+            <input
+              disabled={readOnly}
+              type="text"
+              value={String(appServerConfig.model ?? '')}
+              onChange={(e) => updateAppServer('model', e.target.value)}
+              placeholder="gpt-5.6-luna"
+            />
+          </label>
+          <label className="field">
+            <span>Reasoning effort</span>
+            <input
+              disabled={readOnly}
+              type="text"
+              value={String(appServerConfig.reasoningEffort ?? '')}
+              onChange={(e) => updateAppServer('reasoningEffort', e.target.value)}
+              placeholder="max"
+            />
+          </label>
+          <label className="field toggle-checkbox">
+            <input
+              type="checkbox"
+              disabled={readOnly}
+              checked={appServerConfig.validateModel !== false}
+              onChange={(e) => updateAppServer('validateModel', e.target.checked)}
+            />
+            <span>{tr('调用前以 model/list 验证模型与 reasoning effort')}</span>
           </label>
         </>
       )}

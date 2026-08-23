@@ -379,6 +379,14 @@ _DEFAULT_TRANSLATOR_PROMPTS: dict[str, dict[str, str]] = {
 }
 
 
+# 與 app_settings.json 同層（套件根旁）；歷史版本漏了這個定義，
+# 名稱解析與 profile 同步路徑一直靜默失敗
+_BACKEND_PROFILES_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "backend_profiles.yaml",
+)
+
+
 def _read_backend_profiles() -> dict:
     """Read the global backend profiles YAML file."""
     if not os.path.isfile(_BACKEND_PROFILES_PATH):
@@ -392,6 +400,57 @@ def _read_backend_profiles() -> dict:
 def _write_backend_profiles(data: dict) -> None:
     """Write the global backend profiles YAML file atomically."""
     _write_yaml_file(_BACKEND_PROFILES_PATH, data)
+
+
+def _test_backend_profile(profile: dict) -> list[dict]:
+    """逐區段測試 profile 連線：AppServer / OpenAI-Compatible / SakuraLLM
+    各自建 AI Assist provider 跑 status()（provider 層與專案無關，可直接重用）。
+    """
+    from asyncio import run as run_async
+
+    from GalTransl.AIAssist.config import (
+        apply_backend_profile_to_ai_assist,
+        get_provider_options,
+        load_ai_assist_config,
+    )
+    from GalTransl.AIAssist.providers import create_provider
+
+    async def _status_for(section_name: str, section: dict) -> dict:
+        base = {"aiAssist": {"enabled": True, "timeoutSeconds": 45}}
+        merged = apply_backend_profile_to_ai_assist(
+            base, {section_name: section}, section_name
+        )
+        config = load_ai_assist_config(merged)
+        async with create_provider(config, get_provider_options(config)) as provider:
+            return await provider.status()
+
+    results: list[dict] = []
+    for section_name in ("AppServer", "OpenAI-Compatible", "SakuraLLM"):
+        section = profile.get(section_name)
+        if not isinstance(section, dict):
+            continue
+        entry: dict = {"backend": section_name}
+        try:
+            status = run_async(_status_for(section_name, section))
+            models = status.get("models")
+            entry.update(
+                {
+                    "ok": True,
+                    "available": bool(status.get("available")),
+                    "provider": status.get("provider"),
+                    "model": status.get("model"),
+                    "models": [str(m) for m in models[:50]]
+                    if isinstance(models, list)
+                    else [],
+                    "supportedReasoningEfforts": status.get(
+                        "supportedReasoningEfforts", []
+                    ),
+                }
+            )
+        except Exception as exc:
+            entry.update({"ok": False, "available": False, "error": str(exc)})
+        results.append(entry)
+    return results
 
 
 def _build_prompt_templates_payload() -> dict[str, Any]:
@@ -970,7 +1029,7 @@ def build_handler(registry: JobRegistry):
                 })
                 return
 
-            # GET /api/projects/:id/ai-assist/status
+            # GET/POST /api/projects/:id/ai-assist/status（POST 可帶 backend profile）
             # GET /api/projects/:id/ai-assist/artifacts
             # GET /api/projects/:id/ai-assist/artifacts/status
             # GET /api/projects/:id/ai-assist/scan/status
@@ -1033,13 +1092,9 @@ def build_handler(registry: JobRegistry):
                         )
                         return
 
-                    if action == "status":
-                        if self.command != "GET":
-                            self._send_json(
-                                {"error": "method not allowed"},
-                                status=HTTPStatus.METHOD_NOT_ALLOWED,
-                            )
-                            return
+                    # status 也接受 POST：payload 可帶翻譯後端 profile，
+                    # 檢查「實際生效」的 AI Assist 後端連線
+                    if action == "status" and self.command == "GET":
                         config_name = parse_qs(urlparse(self.path).query).get(
                             "config", ["config.yaml"]
                         )[0]
@@ -1172,6 +1227,11 @@ def build_handler(registry: JobRegistry):
 
                     service = AIAssistService(project_dir, project_config)
 
+                    if action == "status":
+                        from asyncio import run as run_async
+
+                        self._send_json(run_async(service.status()))
+                        return
                     if action == "review":
                         selections = payload.get("selections", [])
                         if not isinstance(selections, list):
@@ -2432,6 +2492,33 @@ def build_handler(registry: JobRegistry):
                 project_id = parts[3]
                 sub_path = "/" + "/".join(parts[4:]) if len(parts) > 4 else "/"
                 self._route_project_api(project_id, sub_path)
+                return
+
+            # POST /api/backend-profiles/test — 測試 profile 各後端區段的連線
+            if path == "/api/backend-profiles/test":
+                try:
+                    payload = self._read_json_body()
+                    profile = payload.get("profile")
+                    if not isinstance(profile, dict) or not profile:
+                        name = str(payload.get("name", "")).strip()
+                        stored = _read_backend_profiles().get("profiles", {})
+                        profile = stored.get(name) if name else None
+                    if not isinstance(profile, dict) or not profile:
+                        self._send_json(
+                            {"error": "profile is required"},
+                            status=HTTPStatus.BAD_REQUEST,
+                        )
+                        return
+                    self._send_json({"results": _test_backend_profile(profile)})
+                except json.JSONDecodeError:
+                    self._send_json(
+                        {"error": "invalid json body"}, status=HTTPStatus.BAD_REQUEST
+                    )
+                except Exception as exc:
+                    self._send_json(
+                        {"error": f"backend profile test failed: {exc}"},
+                        status=HTTPStatus.INTERNAL_SERVER_ERROR,
+                    )
                 return
 
             # POST /api/openai-models — query a list of models from an OpenAI-compatible API.

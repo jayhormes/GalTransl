@@ -152,8 +152,11 @@ def _artifact_instruction(artifact: str) -> str:
     if artifact == "address":
         return (
             "找出有明確原文證據的角色稱呼關係。speaker 是說話者，addressee 是被稱呼角色的錨點名，"
-            "allowed 是完整允許稱呼形。speaker、addressee 與 allowed 要使用 target_language 的翻譯後形式，"
-            "因為稱呼檢查器會檢查譯文；若譯名仍不確定，可保留來源名，但必須降低 confidence 並說明。"
+            "allowed 是譯文中允許出現的完整稱呼形式。speaker、addressee 與 allowed 一律使用 "
+            "target_language 的翻譯後形式，因為稱呼檢查器檢查的是譯文。日文敬稱必須轉為 "
+            "target_language 的慣用稱呼（例：香織さん→香織小姐、田中くん→田中同學、ちゃん暱稱→小◯◯、"
+            "先輩→學長／前輩），不得原樣保留さん・くん・ちゃん・様等日文敬稱，也不得以「字幕慣例」為由保留。"
+            "只有在角色名字本身的譯法不確定時，才可暫用來源寫法，並降低 confidence 且在 reason 說明。"
             "不得只憑常識猜測關係。"
         )
     if artifact == "pov":
@@ -170,6 +173,32 @@ def _artifact_instruction(artifact: str) -> str:
         "只提出值得跨句固定的專名、術語或固定搭配。category=gpt 用於翻譯提示，pre/post 只限"
         "確定性的機械替換；target 應符合 target_language。避免常見詞、完整句子與無證據猜測。"
     )
+
+
+def _coerce_candidate_items(result: Any) -> list[Any]:
+    """從模型回應中取出候選列表，容忍常見的形狀偏差：
+
+    1. 標準形：{"items": [...]}
+    2. 推理型端點無視包裝、直接回單一候選物件（帶 evidence）
+    3. items 被裝進自創的 key（addresses / candidates / relations…）——
+       全物件裡恰好只有一個「dict 列表」時就用它
+    """
+    if not isinstance(result, dict):
+        return []
+    raw_items = result.get("items", [])
+    if not raw_items and "evidence" in result:
+        raw_items = [result]
+    if not raw_items:
+        dict_lists = [
+            value
+            for value in result.values()
+            if isinstance(value, list)
+            and value
+            and all(isinstance(entry, dict) for entry in value)
+        ]
+        if len(dict_lists) == 1:
+            raw_items = dict_lists[0]
+    return raw_items if isinstance(raw_items, list) else []
 
 
 def _restricted_regex(config: dict[str, Any]) -> re.Pattern[str]:
@@ -542,11 +571,24 @@ class ProjectAnalysisService:
                     raise ProjectAnalysisStopped("專案預分析已由使用者停止")
                 await asyncio.wait({request_task}, timeout=0.2)
             result = await request_task
-        raw_items = result.get("items", []) if isinstance(result, dict) else []
-        # 形狀矯正：推理型端點常無視 items 包裝、直接回單一候選物件
-        if not raw_items and isinstance(result, dict) and "evidence" in result:
-            raw_items = [result]
-        candidates = raw_items[:max_items] if isinstance(raw_items, list) else []
+        raw_items = _coerce_candidate_items(result)
+        candidates = raw_items[:max_items]
+        if not candidates:
+            # 解析成功但沒有可用 items：把原始回應留底，才有辦法診斷模型到底回了什麼
+            debug_path = self._draft_path(artifact) + ".debug.json"
+            write_json_atomic(
+                debug_path,
+                {
+                    "note": "AI 回應可解析為 JSON，但找不到可用的 items；原始回應如下",
+                    "createdAt": _utcnow(),
+                    "resultKeys": (
+                        sorted(result.keys())
+                        if isinstance(result, dict)
+                        else type(result).__name__
+                    ),
+                    "rawResult": result,
+                },
+            )
         total_units = 4 + len(candidates)
         report(3, total_units, "驗證 AI 候選", f"{len(candidates)} 項")
         line_map = {(line.filename, line.index): line for line in corpus.lines}

@@ -13,7 +13,7 @@ import {
   DEFAULT_BACKEND_PROFILE_CHANGE_EVENT,
   type PluginInfo,
   getDefaultBackendProfile,
-  getBackendProfileNames,
+  getTranslationBackendProfileNames,
   fetchPlugins,
   fetchDefaultProjectConfigTemplate,
   fetchProjectConfig,
@@ -261,7 +261,7 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
   // ── Step 3: Load backend profiles on entry ──
   useEffect(() => {
     if (currentStep !== 2) return;
-    setBackendProfileNames(getBackendProfileNames());
+    setBackendProfileNames(getTranslationBackendProfileNames());
   }, [currentStep]);
 
   useEffect(() => {
@@ -275,7 +275,7 @@ export function NewProjectWizard({ onOpenProject }: NewProjectWizardProps) {
   useEffect(() => {
     const onProfilesChange = () => {
       if (currentStep === 2) {
-        setBackendProfileNames(getBackendProfileNames());
+        setBackendProfileNames(getTranslationBackendProfileNames());
       }
     };
     window.addEventListener(BACKEND_PROFILES_CHANGE_EVENT, onProfilesChange);

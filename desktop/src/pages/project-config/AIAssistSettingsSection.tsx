@@ -3,7 +3,13 @@ import { Button } from '../../components/Button';
 import { CustomSelect } from '../../components/CustomSelect';
 import { Panel } from '../../components/Panel';
 import { InlineFeedback } from '../../components/page-state';
-import { fetchAIAssistStatus, type AIAssistStatus } from '../../lib/api';
+import {
+  fetchAIAssistStatus,
+  getAIAssistProfile,
+  getAIAssistProfilePayload,
+  setAIAssistProfile,
+  type AIAssistStatus,
+} from '../../lib/api';
 import { normalizeError } from '../../lib/errors';
 import { t } from '../../lib/i18n';
 
@@ -11,6 +17,7 @@ interface AIAssistSettingsSectionProps {
   projectId: string;
   configFileName: string;
   config: Record<string, unknown>;
+  backendProfileNames: string[];
   onChange: (value: Record<string, unknown>) => void;
   onDirty: () => void;
 }
@@ -29,16 +36,14 @@ export function AIAssistSettingsSection({
   projectId,
   configFileName,
   config,
+  backendProfileNames,
   onChange,
   onDirty,
 }: AIAssistSettingsSectionProps) {
-  const provider = String(config.provider || 'app-server');
-  const providerOptions = asObject(config.providerOptions);
-  const appServer = asObject(providerOptions['app-server']);
-  const openAI = asObject(providerOptions['openai-compatible']);
   const repair = asObject(config.repair);
   const preprocess = asObject(config.preprocess);
   const analysis = asObject(config.analysis);
+  const [assistProfile, setAssistProfileState] = useState(() => getAIAssistProfile(projectId));
   const [checking, setChecking] = useState(false);
   const [status, setStatus] = useState<AIAssistStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -50,18 +55,16 @@ export function AIAssistSettingsSection({
     setStatusError(null);
   };
 
-  const updateProviderOptions = (name: string, patch: Record<string, unknown>) => {
-    update({
-      providerOptions: {
-        ...providerOptions,
-        [name]: { ...asObject(providerOptions[name]), ...patch },
-      },
-    });
-  };
-
   const updateStage = (name: 'repair' | 'preprocess' | 'analysis', patch: Record<string, unknown>) => {
     const current = name === 'repair' ? repair : name === 'preprocess' ? preprocess : analysis;
     update({ [name]: { ...current, ...patch } });
+  };
+
+  const selectAssistProfile = (name: string) => {
+    setAIAssistProfile(projectId, name);
+    setAssistProfileState(name);
+    setStatus(null);
+    setStatusError(null);
   };
 
   const checkConnection = async () => {
@@ -69,7 +72,7 @@ export function AIAssistSettingsSection({
     setStatus(null);
     setStatusError(null);
     try {
-      setStatus(await fetchAIAssistStatus(projectId, configFileName));
+      setStatus(await fetchAIAssistStatus(projectId, configFileName, getAIAssistProfilePayload(projectId)));
     } catch (error) {
       setStatusError(normalizeError(error, t('AI Assist 連線檢查失敗')));
     } finally {
@@ -80,7 +83,7 @@ export function AIAssistSettingsSection({
   return (
     <Panel
       title="AI Assist"
-      description={t('獨立於主翻譯後端的譯前分析與問題修正；可更換 provider、模型與執行端點。')}
+      description={t('獨立於主翻譯的譯前分析與問題修正；後端統一在「翻譯後端設定」頁維護，這裡只需選用。')}
     >
       <div className="config-form">
         <label className="field">
@@ -95,36 +98,21 @@ export function AIAssistSettingsSection({
         </label>
 
         <label className="field">
-          <span>{t('Provider 協定')}</span>
+          <span>{t('AI Assist 後端')}</span>
           <CustomSelect
-            value={provider}
-            onChange={(event) => update({ provider: event.target.value })}
+            value={assistProfile}
+            onChange={(event) => selectAssistProfile(event.target.value)}
           >
-            <option value="app-server">App Server · JSONL/stdio</option>
-            <option value="openai-compatible">OpenAI Compatible · HTTP</option>
+            <option value="">{t('依專案 YAML 設定（進階）')}</option>
+            {backendProfileNames.map((name) => (
+              <option key={name} value={name}>{name}</option>
+            ))}
           </CustomSelect>
           <span className="field__hint">
-            {t('App Server 的 command 可替換成其他相容工具；不相容協定可新增 provider adapter。')}
+            {assistProfile
+              ? t('預分析、掃描與 AI 校對都以「{0}」執行；設定內容請至「翻譯後端設定」頁編輯。', assistProfile)
+              : t('未選用 profile 時，後端由專案 YAML 的 aiAssist 區段決定；建議在「翻譯後端設定」頁建立 profile（支援 OpenAI 相容、Sakura 與 Codex App Server）後於此選用。')}
           </span>
-        </label>
-
-        <label className="field">
-          <span>{t('模型')}</span>
-          <input
-            value={String(config.model || '')}
-            onChange={(event) => update({ model: event.target.value })}
-            placeholder="gpt-5.6-luna"
-          />
-          <span className="field__hint">{t('可直接改成帳號或自訂端點提供的更高階模型。')}</span>
-        </label>
-
-        <label className="field">
-          <span>{t('Reasoning effort')}</span>
-          <input
-            value={String(config.reasoningEffort || '')}
-            onChange={(event) => update({ reasoningEffort: event.target.value })}
-            placeholder="max"
-          />
         </label>
 
         <label className="field">
@@ -136,83 +124,6 @@ export function AIAssistSettingsSection({
             onChange={(event) => update({ timeoutSeconds: Number(event.target.value) })}
           />
         </label>
-
-        {provider === 'app-server' && (
-          <>
-            <label className="field">
-              <span>{t('App Server 指令')}</span>
-              <input
-                value={String(appServer.command || '')}
-                onChange={(event) => updateProviderOptions('app-server', { command: event.target.value })}
-                placeholder="codex"
-              />
-            </label>
-            <label className="field">
-              <span>{t('啟動參數')}</span>
-              <textarea
-                rows={3}
-                value={asStringList(appServer.args).join('\n')}
-                onChange={(event) => updateProviderOptions('app-server', {
-                  args: event.target.value.split('\n').map((value) => value.trim()).filter(Boolean),
-                })}
-                placeholder={'app-server\n--experimental'}
-              />
-              <span className="field__hint">{t('每行一個參數，不經 shell 展開。')}</span>
-            </label>
-            <label className="field">
-              <span>{t('傳輸')}</span>
-              <CustomSelect value="stdio" disabled>
-                <option value="stdio">stdio · JSONL</option>
-              </CustomSelect>
-            </label>
-            <label className="field config-toggle-row">
-              <input
-                type="checkbox"
-                checked={appServer.validateModel !== false}
-                onChange={(event) => updateProviderOptions('app-server', { validateModel: event.target.checked })}
-              />
-              <span>{t('呼叫前以 model/list 驗證模型與 reasoning effort')}</span>
-            </label>
-          </>
-        )}
-
-        {provider === 'openai-compatible' && (
-          <>
-            <label className="field">
-              <span>{t('API Endpoint')}</span>
-              <input
-                value={String(openAI.endpoint || '')}
-                onChange={(event) => updateProviderOptions('openai-compatible', { endpoint: event.target.value })}
-                placeholder="https://api.openai.com/v1"
-              />
-            </label>
-            <label className="field">
-              <span>{t('API Key')}</span>
-              <input
-                type="password"
-                autoComplete="off"
-                value={String(openAI.apiKey || '')}
-                onChange={(event) => updateProviderOptions('openai-compatible', { apiKey: event.target.value })}
-              />
-            </label>
-            <label className="field config-toggle-row">
-              <input
-                type="checkbox"
-                checked={openAI.responseFormat !== false}
-                onChange={(event) => updateProviderOptions('openai-compatible', { responseFormat: event.target.checked })}
-              />
-              <span>{t('使用 JSON Schema response_format')}</span>
-            </label>
-            <label className="field config-toggle-row">
-              <input
-                type="checkbox"
-                checked={openAI.sendReasoningEffort !== false}
-                onChange={(event) => updateProviderOptions('openai-compatible', { sendReasoningEffort: event.target.checked })}
-              />
-              <span>{t('傳送 reasoning_effort 參數')}</span>
-            </label>
-          </>
-        )}
 
         <div className="config-field-group">
           <div className="config-field-group__title">{t('問題修正')}</div>
@@ -302,8 +213,13 @@ export function AIAssistSettingsSection({
 
         <div>
           <Button variant="secondary" disabled={checking} onClick={() => void checkConnection()}>
-            {checking ? t('檢查中…') : t('檢查已儲存設定的連線')}
+            {checking ? t('檢查中…') : t('檢查後端連線')}
           </Button>
+          <span className="field__hint" style={{ display: 'block', marginTop: 4 }}>
+            {assistProfile
+              ? t('目前選擇後端「{0}」，將以該端點進行檢查。', assistProfile)
+              : t('將以專案 YAML 已儲存的 aiAssist 設定進行檢查。')}
+          </span>
         </div>
         {status && (
           <InlineFeedback

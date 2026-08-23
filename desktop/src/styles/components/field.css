@@ -109,6 +109,27 @@
   box-shadow: 0 0 0 4px rgba(47, 111, 235, 0.12);
 }
 
+/* checkbox 用原生外觀：不吃文字輸入框的尺寸與 focus 光暈 */
+.field input[type='checkbox'] {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  min-height: 16px;
+  padding: 0;
+  border: none;
+  background: none;
+  accent-color: var(--color-primary);
+}
+
+.field input[type='checkbox']:focus {
+  box-shadow: none;
+}
+
+.field input[type='checkbox']:focus-visible {
+  outline: 2px solid rgba(47, 111, 235, 0.32);
+  outline-offset: 2px;
+}
+
 .form-actions {
   display: flex;
   justify-content: flex-start;

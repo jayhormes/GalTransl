@@ -22,7 +22,8 @@ DEFAULT_AI_ASSIST_CONFIG: dict[str, Any] = {
             "apiKey": "",
             "responseFormat": True,
             "sendReasoningEffort": True,
-            "maxTokens": 8192,
+            # 推理模型的 think 佔用 completion 額度；額度不足時 provider 會自動升級重試
+            "maxTokens": 16384,
         },
     },
     "repair": {
@@ -121,13 +122,42 @@ def apply_backend_profile_to_ai_assist(
     """把「翻譯後端設定」的 profile（backendSpecific 形狀）套到 aiAssist provider。
 
     讓 AI Assist 各功能可直接切換翻譯後端清單裡的端點（MiniMax/27B/9B 等）。
-    OpenAI-Compatible 取第一個 token；SakuraLLM 取第一個 endpoint。
-    覆蓋後 provider 固定為 openai-compatible；responseFormat/sendReasoningEffort
+    AppServer（Codex 等 JSONL/stdio 工具）優先；其次 OpenAI-Compatible 取第一個
+    token；最後 SakuraLLM 取第一個 endpoint。
+    HTTP 端點覆蓋後 provider 固定為 openai-compatible；sendReasoningEffort
     以相容性優先關閉（本地與混合端點都吃純文字 JSON 解析）。
-    app-server（Codex）不經 profile：選「依 AI Assist 設定」即用原設定。
     """
     if not isinstance(profile, dict):
         raise AIAssistConfigurationError("backend profile must be an object")
+
+    app_server = profile.get("AppServer")
+    if isinstance(app_server, dict) and str(app_server.get("command", "") or "").strip():
+        merged = deepcopy(project_config)
+        ai_section = merged.get("aiAssist")
+        ai_section = deepcopy(ai_section) if isinstance(ai_section, dict) else {}
+        ai_section["provider"] = "app-server"
+        model = str(app_server.get("model", "") or "").strip()
+        if model:
+            ai_section["model"] = model
+        effort = str(app_server.get("reasoningEffort", "") or "").strip()
+        if effort:
+            ai_section["reasoningEffort"] = effort
+        options = ai_section.setdefault("providerOptions", {})
+        if not isinstance(options, dict):
+            options = {}
+            ai_section["providerOptions"] = options
+        raw_args = app_server.get("args", [])
+        options["app-server"] = {
+            "command": str(app_server.get("command")).strip(),
+            "args": [str(a).strip() for a in raw_args if str(a).strip()]
+            if isinstance(raw_args, list)
+            else [],
+            "transport": "stdio",
+            "validateModel": bool(app_server.get("validateModel", True)),
+        }
+        merged["aiAssist"] = ai_section
+        return merged
+
     endpoint = ""
     api_key = ""
     model = ""
@@ -161,7 +191,7 @@ def apply_backend_profile_to_ai_assist(
     if not isinstance(options, dict):
         options = {}
         ai_section["providerOptions"] = options
-    options["openai-compatible"] = {
+    new_oc: dict[str, Any] = {
         "endpoint": _normalize_openai_endpoint(endpoint),
         "apiKey": api_key or "local",
         # schema 優先（llama.cpp 轉 grammar、MiniMax 收斂答案段）；
@@ -169,6 +199,11 @@ def apply_backend_profile_to_ai_assist(
         "responseFormat": True,
         "sendReasoningEffort": False,
     }
+    prior_oc = options.get("openai-compatible")
+    if isinstance(prior_oc, dict) and "maxTokens" in prior_oc:
+        # 專案 YAML 自訂過的額度不被 profile 覆蓋掉
+        new_oc["maxTokens"] = prior_oc["maxTokens"]
+    options["openai-compatible"] = new_oc
     merged["aiAssist"] = ai_section
     return merged
 

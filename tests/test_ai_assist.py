@@ -651,6 +651,39 @@ class BackendProfileMappingTests(unittest.TestCase):
         self.assertEqual(_normalize_openai_endpoint("http://127.0.0.1:8080"), "http://127.0.0.1:8080/v1")
         self.assertEqual(_normalize_openai_endpoint("http://127.0.0.1:8080/v1/"), "http://127.0.0.1:8080/v1")
 
+    def test_app_server_profile_takes_priority(self) -> None:
+        from GalTransl.AIAssist.config import apply_backend_profile_to_ai_assist, load_ai_assist_config
+
+        profile = {
+            "AppServer": {"command": "codex", "args": ["app-server"],
+                          "model": "gpt-5.6-luna", "reasoningEffort": "max",
+                          "validateModel": True},
+            "OpenAI-Compatible": {"tokens": [
+                {"token": "sk-x", "endpoint": "http://127.0.0.1:8080", "modelName": "q"}]},
+        }
+        base = {"aiAssist": {"enabled": True, "provider": "openai-compatible",
+                             "model": "other", "reasoningEffort": "low"}}
+        merged = apply_backend_profile_to_ai_assist(base, profile, "codex")
+        config = load_ai_assist_config(merged)
+        self.assertEqual(config["provider"], "app-server")
+        self.assertEqual(config["model"], "gpt-5.6-luna")
+        self.assertEqual(config["reasoningEffort"], "max")
+        options = config["providerOptions"]["app-server"]
+        self.assertEqual(options["command"], "codex")
+        self.assertEqual(options["args"], ["app-server"])
+        self.assertEqual(options["transport"], "stdio")
+        self.assertTrue(options["validateModel"])
+
+    def test_app_server_profile_keeps_project_model_when_unset(self) -> None:
+        from GalTransl.AIAssist.config import apply_backend_profile_to_ai_assist, load_ai_assist_config
+
+        profile = {"AppServer": {"command": "codex", "args": ["app-server"]}}
+        merged = apply_backend_profile_to_ai_assist(self._base(), profile, "codex")
+        config = load_ai_assist_config(merged)
+        self.assertEqual(config["provider"], "app-server")
+        self.assertEqual(config["model"], "gpt-5.6-luna")
+        self.assertEqual(config["reasoningEffort"], "max")
+
     def test_sakura_profile_fallback(self) -> None:
         from GalTransl.AIAssist.config import apply_backend_profile_to_ai_assist, load_ai_assist_config
 
@@ -666,6 +699,19 @@ class BackendProfileMappingTests(unittest.TestCase):
 
         with self.assertRaises(AIAssistConfigurationError):
             apply_backend_profile_to_ai_assist(self._base(), {"OpenAI-Compatible": {"tokens": []}}, "空")
+
+    def test_profile_apply_preserves_custom_max_tokens(self) -> None:
+        from GalTransl.AIAssist.config import apply_backend_profile_to_ai_assist, load_ai_assist_config
+
+        base = self._base()
+        base["aiAssist"]["providerOptions"] = {"openai-compatible": {"maxTokens": 30000}}
+        profile = {"OpenAI-Compatible": {"tokens": [
+            {"token": "k", "endpoint": "http://127.0.0.1:8080", "modelName": "q"}]}}
+        merged = apply_backend_profile_to_ai_assist(base, profile, "9B")
+        config = load_ai_assist_config(merged)
+        self.assertEqual(
+            config["providerOptions"]["openai-compatible"]["maxTokens"], 30000
+        )
 
     def test_original_config_not_mutated(self) -> None:
         from GalTransl.AIAssist.config import apply_backend_profile_to_ai_assist
@@ -691,14 +737,194 @@ class OpenAICompatibleParsingTests(unittest.TestCase):
             {"items": [{"x": 2}]})
 
     def test_unterminated_think_gives_clear_error(self) -> None:
-        from GalTransl.AIAssist.config import AIAssistProviderError
-        from GalTransl.AIAssist.providers.openai_compatible import parse_json_content
+        from GalTransl.AIAssist.providers.openai_compatible import (
+            AIAssistTruncatedOutputError,
+            parse_json_content,
+        )
 
-        with self.assertRaises(AIAssistProviderError) as ctx:
+        with self.assertRaises(AIAssistTruncatedOutputError) as ctx:
             parse_json_content("<think>還在想還在想")
         self.assertIn("maxTokens", str(ctx.exception))
-        with self.assertRaises(AIAssistProviderError):
+        with self.assertRaises(AIAssistTruncatedOutputError):
             parse_json_content("")
+
+    def test_truncated_think_auto_escalates_max_tokens(self) -> None:
+        from types import SimpleNamespace
+        from asyncio import run as run_async
+
+        from GalTransl.AIAssist.config import get_provider_options, load_ai_assist_config
+        from GalTransl.AIAssist.providers.openai_compatible import (
+            OpenAICompatibleProvider,
+        )
+
+        config = load_ai_assist_config({"aiAssist": {
+            "enabled": True,
+            "provider": "openai-compatible",
+            "model": "MiniMax-M3",
+            "reasoningEffort": "max",
+            "providerOptions": {"openai-compatible": {
+                "endpoint": "http://127.0.0.1:1/v1",
+                "apiKey": "k",
+                "maxTokens": 8192,
+            }},
+        }})
+        provider = OpenAICompatibleProvider(config, get_provider_options(config))
+
+        outputs = ["<think>還在想還在想", '<think>想完了</think>{"items": []}']
+        calls: list[dict] = []
+
+        async def fake_create(**kwargs):
+            calls.append(kwargs)
+            content = outputs[len(calls) - 1]
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
+            )
+
+        provider._client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create))
+        )
+
+        result = run_async(provider.generate_json(
+            system_prompt="s", user_prompt="u", output_schema={"type": "object"},
+        ))
+        self.assertEqual(result, {"items": []})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["max_tokens"], 8192)
+        self.assertEqual(calls[1]["max_tokens"], 32768)
+
+    def test_non_json_markdown_gets_corrective_retry(self) -> None:
+        from types import SimpleNamespace
+        from asyncio import run as run_async
+
+        from GalTransl.AIAssist.config import get_provider_options, load_ai_assist_config
+        from GalTransl.AIAssist.providers.openai_compatible import (
+            OpenAICompatibleProvider,
+        )
+
+        config = load_ai_assist_config({"aiAssist": {
+            "enabled": True,
+            "provider": "openai-compatible",
+            "model": "MiniMax-M3",
+            "reasoningEffort": "max",
+            "providerOptions": {"openai-compatible": {
+                "endpoint": "http://127.0.0.1:1/v1",
+                "apiKey": "k",
+            }},
+        }})
+        provider = OpenAICompatibleProvider(config, get_provider_options(config))
+
+        outputs = [
+            "# 角色稱呼關係分析\n\n## 分析說明\n\n本分析基於 corpus……",
+            '{"items": [{"speaker": "A"}]}',
+        ]
+        calls: list[dict] = []
+
+        async def fake_create(**kwargs):
+            calls.append(kwargs)
+            content = outputs[len(calls) - 1]
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
+            )
+
+        provider._client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create))
+        )
+
+        schema = {"type": "object", "properties": {"items": {"type": "array"}}}
+        result = run_async(provider.generate_json(
+            system_prompt="s", user_prompt="u", output_schema=schema,
+        ))
+        self.assertEqual(result, {"items": [{"speaker": "A"}]})
+        self.assertEqual(len(calls), 2)
+        # system prompt 一律帶純 JSON 指示與 schema 全文
+        self.assertIn("JSON Schema", calls[0]["messages"][0]["content"])
+        self.assertIn('"items"', calls[0]["messages"][0]["content"])
+        # 糾正重試帶原回覆與 schema
+        retry_messages = calls[1]["messages"]
+        self.assertEqual(retry_messages[2]["role"], "assistant")
+        self.assertIn("角色稱呼關係分析", retry_messages[2]["content"])
+        self.assertEqual(retry_messages[3]["role"], "user")
+        self.assertIn("JSON Schema", retry_messages[3]["content"])
+        self.assertIn('"items"', retry_messages[3]["content"])
+
+    def test_non_json_twice_raises(self) -> None:
+        from types import SimpleNamespace
+        from asyncio import run as run_async
+
+        from GalTransl.AIAssist.config import get_provider_options, load_ai_assist_config
+        from GalTransl.AIAssist.providers.openai_compatible import (
+            AIAssistNonJsonOutputError,
+            OpenAICompatibleProvider,
+        )
+
+        config = load_ai_assist_config({"aiAssist": {
+            "enabled": True,
+            "provider": "openai-compatible",
+            "model": "m",
+            "reasoningEffort": "max",
+            "providerOptions": {"openai-compatible": {
+                "endpoint": "http://127.0.0.1:1/v1",
+                "apiKey": "k",
+            }},
+        }})
+        provider = OpenAICompatibleProvider(config, get_provider_options(config))
+        calls: list[dict] = []
+
+        async def fake_create(**kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="純散文回答"))]
+            )
+
+        provider._client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create))
+        )
+
+        with self.assertRaises(AIAssistNonJsonOutputError):
+            run_async(provider.generate_json(
+                system_prompt="s", user_prompt="u", output_schema={"type": "object"},
+            ))
+        self.assertEqual(len(calls), 2)
+
+    def test_truncation_at_ceiling_raises(self) -> None:
+        from types import SimpleNamespace
+        from asyncio import run as run_async
+
+        from GalTransl.AIAssist.config import get_provider_options, load_ai_assist_config
+        from GalTransl.AIAssist.providers.openai_compatible import (
+            AIAssistTruncatedOutputError,
+            OpenAICompatibleProvider,
+        )
+
+        config = load_ai_assist_config({"aiAssist": {
+            "enabled": True,
+            "provider": "openai-compatible",
+            "model": "m",
+            "reasoningEffort": "max",
+            "providerOptions": {"openai-compatible": {
+                "endpoint": "http://127.0.0.1:1/v1",
+                "apiKey": "k",
+                "maxTokens": 65536,
+            }},
+        }})
+        provider = OpenAICompatibleProvider(config, get_provider_options(config))
+        calls: list[dict] = []
+
+        async def fake_create(**kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="<think>沒完"))]
+            )
+
+        provider._client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create))
+        )
+
+        with self.assertRaises(AIAssistTruncatedOutputError):
+            run_async(provider.generate_json(
+                system_prompt="s", user_prompt="u", output_schema={"type": "object"},
+            ))
+        self.assertEqual(len(calls), 1)
 
     def test_non_json_rejected(self) -> None:
         from GalTransl.AIAssist.config import AIAssistProviderError
@@ -709,6 +935,29 @@ class OpenAICompatibleParsingTests(unittest.TestCase):
 
 
 class ResultShapeCoercionTests(unittest.TestCase):
+    def test_analysis_candidate_coercion(self) -> None:
+        from GalTransl.AIAssist.project_analysis import _coerce_candidate_items
+
+        items = [{"speaker": "A", "addressee": "B"}]
+        # 標準形
+        self.assertEqual(_coerce_candidate_items({"items": items}), items)
+        # 單一候選物件（帶 evidence）
+        single = {"speaker": "A", "evidence": [{"filename": "f", "index": 1}]}
+        self.assertEqual(_coerce_candidate_items(single), [single])
+        # 自創 key 包 items
+        self.assertEqual(_coerce_candidate_items({"addresses": items}), items)
+        self.assertEqual(
+            _coerce_candidate_items({"analysis": "說明文字", "relations": items}),
+            items,
+        )
+        # 兩個 dict 列表時無法判斷，不亂猜
+        self.assertEqual(
+            _coerce_candidate_items({"a": items, "b": [{"x": 1}]}), [])
+        # 空與非 dict
+        self.assertEqual(_coerce_candidate_items({"items": []}), [])
+        self.assertEqual(_coerce_candidate_items(None), [])
+        self.assertEqual(_coerce_candidate_items([1, 2]), [])
+
     def test_coerce_variants(self) -> None:
         from GalTransl.AIAssist.service import _coerce_result_items
 

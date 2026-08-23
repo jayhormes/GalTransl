@@ -10,6 +10,7 @@ import {
   updateProjectConfig,
   fetchPlugins,
   getBackendProfileNames,
+  getTranslationBackendProfileNames,
   getDefaultBackendProfile,
   getSelectedBackendProfileDisplay,
   setSelectedBackendProfile,
@@ -48,6 +49,7 @@ export function ProjectConfigPage({ ctx }: { ctx: ProjectPageContext }) {
 
   // Global backend profile selection
   const [backendProfileNames, setBackendProfileNames] = useState<string[]>([]);
+  const [aiBackendProfileNames, setAiBackendProfileNames] = useState<string[]>([]);
   const [selectedProfile, setSelectedProfile] = useState<string>('');
   const [defaultProfileName, setDefaultProfileName] = useState(() => getDefaultBackendProfile());
 
@@ -82,14 +84,18 @@ export function ProjectConfigPage({ ctx }: { ctx: ProjectPageContext }) {
 
   // Load backend profile names and current selection
   useEffect(() => {
-    setBackendProfileNames(getBackendProfileNames());
+    setBackendProfileNames(getTranslationBackendProfileNames());
+    setAiBackendProfileNames(getBackendProfileNames());
     if (projectDir) {
       setSelectedProfile(getSelectedBackendProfileDisplay(projectDir));
     }
   }, [projectDir]);
 
   useEffect(() => {
-    const handler = () => setBackendProfileNames(getBackendProfileNames());
+    const handler = () => {
+      setBackendProfileNames(getTranslationBackendProfileNames());
+      setAiBackendProfileNames(getBackendProfileNames());
+    };
     window.addEventListener(BACKEND_PROFILES_CHANGE_EVENT, handler);
     return () => window.removeEventListener(BACKEND_PROFILES_CHANGE_EVENT, handler);
   }, []);
@@ -342,6 +348,7 @@ export function ProjectConfigPage({ ctx }: { ctx: ProjectPageContext }) {
                 <AIAssistSettingsSection
                   projectId={projectId}
                   configFileName={configFileName}
+                  backendProfileNames={aiBackendProfileNames}
                   config={(config?.aiAssist as Record<string, unknown>) || {}}
                   onChange={(newAIAssist) => {
                     setConfig((prev) => prev ? { ...prev, aiAssist: newAIAssist } : prev);

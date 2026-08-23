@@ -16,6 +16,7 @@ import {
   fetchBackendProfiles,
   getSelectedBackendProfile,
   getBackendProfile,
+  isTranslationBackendProfile,
   BACKEND_PROFILES_CHANGE_EVENT,
   DEFAULT_BACKEND_PROFILE_CHANGE_EVENT,
   fetchProjectConfig,
@@ -401,7 +402,9 @@ export function ProjectNamePage({ ctx, active = true }: { ctx: ProjectPageContex
     fetchBackendProfiles()
       .then((data) => {
         const profiles = data.profiles || {};
-        const profileKeys = Object.keys(profiles);
+        const profileKeys = Object.keys(profiles).filter(
+          (name) => isTranslationBackendProfile(profiles[name] as Record<string, unknown>),
+        );
         setAiProfileNames(profileKeys);
         // Extract model name for each profile
         const modelMap: Record<string, string> = {};

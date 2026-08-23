@@ -198,8 +198,10 @@ transl_cache/.ai_assist/drafts/
 
 ## AI Assist 後端切換（翻譯後端 profile 整合）
 
-AI Assist 頁頂的「AI Assist 後端」下拉可直接選用「翻譯後端設定」裡的 profile（如 MiniMax／14B／27B／9B），預分析、文本掃描與 AI 校對／AI 譯前即以該端點執行；選「依 AI Assist 設定」則沿用 aiAssist 區塊原設定（含 Codex App Server）。
+AI Assist 的後端統一在「翻譯後端設定」頁維護：每個 profile 可勾選 OpenAI 相容介面、Sakura 本地模型，或 App Server（Codex 等 JSONL/stdio 工具，僅 AI Assist 使用、翻譯任務忽略）。專案設定的 AI Assist 區塊與 AI Assist 頁頂的「AI Assist 後端」下拉（兩處同步）直接選用 profile（如 codex／minimax／14B），預分析、文本掃描與 AI 校對／AI 譯前即以該端點執行；選「依專案 YAML 設定」則沿用 aiAssist 區塊原設定（進階，YAML 檢視編輯）。
 
-- 選擇按專案記憶（桌面端本地保存），請求時把 profile 內容一併帶給後端套用，不寫入專案 YAML
-- OpenAI-Compatible profile 取第一個 token 的 endpoint／token／modelName；SakuraLLM profile 取第一個 endpoint；`/v1` 與 `/chat/completions` 結尾自動正規化
-- 經 profile 覆蓋時 `responseFormat`／`sendReasoningEffort` 以相容性優先關閉（純文字 JSON 解析，含 `<think>` 剝除）；aiAssist.enabled 仍須開啟
+- 選擇按專案記憶（桌面端本地保存），請求時把 profile 內容一併帶給後端套用，不寫入專案 YAML；profile 另會同步存到伺服器端全域檔，供以名稱解析
+- AppServer profile 優先（command／args／model／reasoningEffort 直接覆蓋 aiAssist）；其次 OpenAI-Compatible 取第一個 token 的 endpoint／token／modelName；最後 SakuraLLM 取第一個 endpoint；`/v1` 與 `/chat/completions` 結尾自動正規化
+- 經 HTTP profile 覆蓋時 `responseFormat` 走 JSON Schema 優先（端點不支援時自動退回純文字 JSON 解析，含 `<think>` 剝除）、`sendReasoningEffort` 以相容性優先關閉；aiAssist.enabled 仍須開啟
+- 推理模型（MiniMax 等）think 吃光 completion 額度時，provider 會自動加大 `maxTokens`（預設 16384，升級至 32768／65536）重試；專案 YAML 自訂的 `providerOptions.openai-compatible.maxTokens` 不會被 profile 覆蓋
+- 只有 AppServer 的 profile 不會出現在翻譯後端的下拉選單裡（翻譯不支援該協定）

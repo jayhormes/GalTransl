@@ -194,6 +194,40 @@
   gap: var(--space-2);
 }
 
+/* ── Connection Test Results ── */
+
+.profile-card__test-results {
+  margin-top: var(--space-2);
+  display: grid;
+  gap: 4px;
+}
+
+.profile-test-line {
+  font-size: 12.5px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.profile-test-line--success {
+  color: #15803d;
+}
+
+.profile-test-line--error {
+  color: #b91c1c;
+}
+
+.profile-test-line--info {
+  color: var(--color-text-muted);
+}
+
+:root[data-theme='dark'] .profile-test-line--success {
+  color: #4ade80;
+}
+
+:root[data-theme='dark'] .profile-test-line--error {
+  color: #f87171;
+}
+
 /* ── Backend Type Toggle ── */
 
 .backend-type-toggle {

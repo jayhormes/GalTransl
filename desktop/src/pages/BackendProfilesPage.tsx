@@ -10,7 +10,9 @@ import {
   deleteBackendProfile,
   fetchBackendProfiles,
   getDefaultBackendProfile,
-  setDefaultBackendProfile } from '../lib/api';
+  setDefaultBackendProfile,
+  testBackendProfile,
+  type BackendProfileTestResult } from '../lib/api';
 import { normalizeError } from '../lib/errors';
 import { t } from '../lib/i18n';
 
@@ -43,20 +45,45 @@ function getNonEmptyString(value: unknown): string | null {
   return trimmed ? trimmed : null;
 }
 
+function TestResultLine({ result }: { result: BackendProfileTestResult }) {
+  const tone = !result.ok ? 'error' : result.available ? 'success' : 'info';
+  const text = !result.ok
+    ? t('{0}：连接失败——{1}', result.backend, result.error || t('未知错误'))
+    : result.available
+      ? t('{0}：连接成功，模型 {1} 可用', result.backend, result.model || '')
+      : t('{0}：连接成功，但模型「{1}」不在端点回报的模型清单中', result.backend, result.model || '');
+  return <div className={`profile-test-line profile-test-line--${tone}`}>{text}</div>;
+}
+
+function TestResultList({ results }: { results: BackendProfileTestResult[] }) {
+  if (results.length === 0) {
+    return <div className="profile-test-line profile-test-line--info">{t('配置为空，没有可测试的后端段')}</div>;
+  }
+  return (
+    <>
+      {results.map((result, idx) => <TestResultLine key={`${result.backend}-${idx}`} result={result} />)}
+    </>
+  );
+}
+
 function getProfileMeta(config: Record<string, unknown>) {
   const openAiCompatible = getRecord(config['OpenAI-Compatible']);
   const firstOpenAiToken = getFirstArrayRecord(openAiCompatible?.tokens);
   const sakuraLlm = getRecord(config.SakuraLLM);
   const firstSakuraEndpoint = getFirstArrayString(sakuraLlm?.endpoints);
+  const appServer = getRecord(config.AppServer);
+  const appServerCommand = getNonEmptyString(appServer?.command);
 
   const baseUrl =
     getNonEmptyString(firstOpenAiToken?.endpoint) ??
     firstSakuraEndpoint ??
+    (appServerCommand ? `app-server · ${appServerCommand}` : null) ??
     MISSING_PROFILE_META;
 
   const modelName =
     getNonEmptyString(firstOpenAiToken?.modelName) ??
     getNonEmptyString(sakuraLlm?.rewriteModelName) ??
+    getNonEmptyString(appServer?.model) ??
     MISSING_PROFILE_META;
 
   return { baseUrl, modelName };
@@ -80,6 +107,42 @@ export function BackendProfilesPage() {
   const [showNewDialog, setShowNewDialog] = useState(false);
   const [newProfileName, setNewProfileName] = useState('');
   const [creating, setCreating] = useState(false);
+
+  // Connection test state
+  const [cardTestResults, setCardTestResults] = useState<Record<string, BackendProfileTestResult[]>>({});
+  const [testingName, setTestingName] = useState<string | null>(null);
+  const [dialogTesting, setDialogTesting] = useState(false);
+  const [dialogTestResults, setDialogTestResults] = useState<BackendProfileTestResult[] | null>(null);
+
+  const handleTestCard = useCallback(async (entry: ProfileEntry) => {
+    setTestingName(entry.name);
+    try {
+      const { results } = await testBackendProfile(entry.config);
+      setCardTestResults((prev) => ({ ...prev, [entry.name]: results }));
+    } catch (err) {
+      setCardTestResults((prev) => ({
+        ...prev,
+        [entry.name]: [{ backend: '—', ok: false, available: false, error: normalizeError(err, t('测试失败')) }],
+      }));
+    } finally {
+      setTestingName(null);
+    }
+  }, []);
+
+  const handleTestDialog = useCallback(async () => {
+    setDialogTesting(true);
+    setDialogTestResults(null);
+    try {
+      const { results } = await testBackendProfile(editingConfig);
+      setDialogTestResults(results);
+    } catch (err) {
+      setDialogTestResults([
+        { backend: '—', ok: false, available: false, error: normalizeError(err, t('测试失败')) },
+      ]);
+    } finally {
+      setDialogTesting(false);
+    }
+  }, [editingConfig]);
 
   const loadProfiles = useCallback(async () => {
     setLoading(true);
@@ -150,6 +213,7 @@ export function BackendProfilesPage() {
     setEditingConfig(JSON.parse(JSON.stringify(entry.config)));
     setSaveSuccess(false);
     setError(null);
+    setDialogTestResults(null);
   }, []);
 
   const handleCancel = useCallback(() => {
@@ -158,6 +222,7 @@ export function BackendProfilesPage() {
     setEditingConfig(DEFAULT_BACKEND_CONFIG);
     setSaveSuccess(false);
     setError(null);
+    setDialogTestResults(null);
   }, []);
 
   const handleSave = useCallback(async () => {
@@ -173,6 +238,12 @@ export function BackendProfilesPage() {
       await createBackendProfile(name, editingConfig);
       setSaveSuccess(true);
       setIsEditing(false);
+      setDialogTestResults(null);
+      setCardTestResults((prev) => {
+        const next = { ...prev };
+        delete next[name];
+        return next;
+      });
       void loadProfiles();
     } catch (err) {
       setError(normalizeError(err, t('保存配置失败')));
@@ -200,7 +271,7 @@ export function BackendProfilesPage() {
       <PageHeader
         className="backend-profiles-page__header"
         title={t('🤖 翻译后端配置')}
-        description={t('管理全局翻译后端配置，可在项目中直接选用，避免每个项目都重复配置。')}
+        description={t('管理全局后端配置，翻译与 AI Assist 均可在项目中直接选用，避免每个项目都重复配置。')}
         status={
           <>
             {error && <InlineFeedback tone="error" title={t('操作失败')} description={error} />}
@@ -243,8 +314,20 @@ export function BackendProfilesPage() {
                       </div>
                       <div className="profile-card__meta">{t('Base URL：{0}', baseUrl)}</div>
                       <div className="profile-card__meta">{t('模型：{0}', modelName)}</div>
+                      {cardTestResults[entry.name] && (
+                        <div className="profile-card__test-results">
+                          <TestResultList results={cardTestResults[entry.name]} />
+                        </div>
+                      )}
                     </div>
                     <div className="profile-card__actions">
+                      <Button
+                        variant="secondary"
+                        onClick={() => void handleTestCard(entry)}
+                        disabled={testingName !== null}
+                      >
+                        {testingName === entry.name ? t('测试中…') : t('测试连接')}
+                      </Button>
                       {defaultProfile !== entry.name ? (
                         <Button
                           variant="secondary"
@@ -316,6 +399,7 @@ export function BackendProfilesPage() {
                 <BackendConfigEditor
                   config={editingConfig}
                   onChange={setEditingConfig}
+                  allowAppServer
                 />
 
                 <ProxyConfigEditor
@@ -326,10 +410,22 @@ export function BackendProfilesPage() {
                   }}
                 />
               </div>
+              {dialogTestResults && (
+                <div className="profile-card__test-results">
+                  <TestResultList results={dialogTestResults} />
+                </div>
+              )}
               {error && <InlineFeedback tone="error" description={error} />}
             </div>
 
             <div className="form-actions">
+              <Button
+                variant="secondary"
+                onClick={() => void handleTestDialog()}
+                disabled={dialogTesting || saving}
+              >
+                {dialogTesting ? t('测试中…') : t('测试连接')}
+              </Button>
               <Button variant="secondary" onClick={handleCancel} disabled={saving}>
                 {t('取消')}
               </Button>
