@@ -256,6 +256,7 @@ def preprocess_trans_list(trans_list, projectConfig, pre_dic, tPlugins=None):
         if projectConfig.getFilePlugin() in [
             "file_galtransl_json",
             "file_mtbench_aio",
+            "file_inline_speaker",
         ]:
             if projectConfig.select_translator not in ["ForNovel"]:
                 tran.analyse_dialogue()

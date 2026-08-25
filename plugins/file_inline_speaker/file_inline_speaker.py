@@ -12,14 +12,19 @@ name替換表、AI Assist 語料統計全部生效）；save_file 時把標籤�
 
 原始 gt_input 一律不改動；拆分只在記憶體中發生，完全可逆。
 
+⚠ 依賴 LLMTranslate.preprocess_trans_list 的 analyse_dialogue 白名單包含
+"file_inline_speaker"——沒有它，引號會留在 post_src，Sakura 後端對有 speaker
+的行再包一層 name「…」變成雙重引號，解析時剝引號會把譯文引號吃掉。
+
 拆分規則（泛用，各遊戲透過 Settings 微調）：
 - 行首「短標籤 + 開引號」才視為內嵌說話者
+- deny_labels 精確比對黑名單，最優先（掃語料抓到的旁白誤拆逐條登記）
 - 標籤長度上限 max_label_len（預設 8）
 - 全假名標籤預設不拆（旁白接續詞如 なお『…』），allow_kana_names 白名單除外
 - narrative_prefixes 旁白前綴詞不拆（これから先は『…』等）
-- mixed_quote_labels 允許混用引號『…」的群組/路人標籤
 - 多人分隔符（・／/）→ names 陣列，輸出以 multi_name_sep 接回
-- 不平衡引號照樣拆 speaker，交給 GalTransl analyse_dialogue() 跨行配對
+- 不平衡／混用引號（跨行對話、『…」）照樣拆 speaker，
+  交給 GalTransl analyse_dialogue() 跨行配對；label 過濾器負責擋旁白
 
 引號對可自訂 quote_pairs，例如日文「」『』之外還支援 “” ‘’ 等。
 """
@@ -27,6 +32,7 @@ name替換表、AI Assist 語料統計全部生效）；save_file 時把標籤�
 import json
 import os
 import re
+import threading
 
 from GalTransl import LOGGER
 from GalTransl.GTPlugin import GFilePlugin
@@ -39,6 +45,8 @@ class file_plugin(GFilePlugin):
 
         # 標籤長度上限
         self.max_label_len = int(settings.get("max_label_len", 8))
+        # 精確比對黑名單（掃語料抓到的旁白誤拆，逐條登記）
+        self.deny_labels = set(settings.get("deny_labels") or [])
         # 全假名角色名白名單
         self.kana_allow = set(settings.get("allow_kana_names") or [])
         # 旁白前綴詞（這些開頭的標籤視為旁白）
@@ -49,23 +57,25 @@ class file_plugin(GFilePlugin):
                 "ただし", "ちなみに",
             )
         )
-        # 允許混用引號的群組標籤
-        self.mixed_quote_labels = set(settings.get("mixed_quote_labels") or [])
         # 多人分隔符（正則字元類內容）
         sep_chars = settings.get("multi_name_seps") or "・/／"
         self._name_sep_re = re.compile("[" + re.escape(sep_chars) + "]")
         self.multi_join = settings.get("multi_join") or "・"
-        # 引號對：(opener, closer) 清單；第一組是主要對（決定 closer 判斷）
+        # 引號對：(opener, closer) 清單
         pairs = settings.get("quote_pairs") or [["「", "」"], ["『", "』"]]
         openers = "".join(re.escape(p[0]) for p in pairs)
         self._quote_pairs = {p[0]: p[1] for p in pairs}
-        # 標籤 = 行首到第一個開引號之間的文字
-        self._label_re = re.compile(rf"^([^「『“\"'\r\n]+?)([{openers}])(.*)$", re.S)
+        # 標籤 = 行首到第一個開引號之間的文字；排除集由設定的 openers 動態組成，
+        # 再加直引號（標籤不該含引號）與換行
+        self._label_re = re.compile(
+            rf"^([^{openers}“\"'\r\n]+?)([{openers}])(.*)$", re.S
+        )
         # 標籤內不可出現的字元
         forbid = settings.get("label_forbid_chars")
         self._label_forbid = forbid if forbid is not None else "。、，！？!?：:（）()"
 
         self._stats = {"split": 0, "names": 0, "passthrough": 0}
+        self._stats_lock = threading.Lock()  # load_file 由執行緒池並發呼叫
         # basename -> [每行還原資訊]（load 用 input 路徑、save 用 output 路徑，僅檔名相同）
         self._layout = {}
 
@@ -79,36 +89,26 @@ class file_plugin(GFilePlugin):
         m = self._label_re.match(text)
         if not m:
             return None
-        label, opener, rest = m.group(1), m.group(2), m.group(3)
-        closer = self._quote_pairs[opener]
-        if not label or len(label) > self.max_label_len:
+        label, opener = m.group(1), m.group(2)
+        if not label or label in self.deny_labels:
+            return None
+        if len(label) > self.max_label_len:
             return None
         if any(c in self._label_forbid for c in label):
             return None
         # 全假名標籤預設不拆（旁白接續詞），白名單除外
-        if re.fullmatch(r"[ぁ-んァ-ヶーー]+", label) and label not in self.kana_allow:
+        if re.fullmatch(r"[ぁ-んァ-ヶー]+", label) and label not in self.kana_allow:
             return None
         if label.startswith(self.narrative_prefixes):
             return None
 
         names = [x for x in self._name_sep_re.split(label) if x]
         if not names:
-            return None  # 標籤本身就是分隔符（如章節標題『…』），不拆
+            return None  # 標籤本身就是分隔符（如章節標題 ・『…』），不拆
 
-        n_open = text.count(opener)
-        n_close = text.count(closer)
-
-        # 標準對話（含巢狀「「「）：message 保留 label 後完整原文；
-        # analyse_dialogure 吃進 left/right_symbol，recover 原樣加回 → 完全可逆
-        if n_open >= 1 and n_open == n_close:
-            return names, text[len(label):], opener
-
-        # 混用引號（如 『…」）：mixed_quote_labels 白名單才拆
-        if opener == "『" and n_close > 0 and label in self.mixed_quote_labels:
-            return names, text[len(label):], opener
-
-        # 不平衡（跨行對話/漏引號）：照樣拆 speaker，
-        # analyse_dialogue 情況2/3 會把後續行併入同段對話並補齊符號
+        # message 保留 label 後完整原文（含引號）；平衡引號由 analyse_dialogue
+        # 吃進 left/right_symbol 後 recover 原樣加回，不平衡引號（跨行對話）由
+        # 其情況2/3 跨行配對 → 全部可逆
         return names, text[len(label):], opener
 
     # ---------- GFilePlugin 介面 ----------
@@ -121,23 +121,24 @@ class file_plugin(GFilePlugin):
 
         layout = []
         out = []
+        n_split = n_names = n_pass = 0
         for item in json_list:
             msg = item.get("message", "")
             new_item = dict(item)
             split = self._try_split(msg) if isinstance(msg, str) else None
             if split is None:
                 layout.append(None)
-                self._stats["passthrough"] += 1
+                n_pass += 1
             else:
                 names, body, _opener = split
                 new_item.pop("name", None)
                 new_item.pop("names", None)
                 if len(names) > 1:
                     new_item["names"] = names
-                    self._stats["names"] += 1
+                    n_names += 1
                 else:
                     new_item["name"] = names[0]
-                    self._stats["split"] += 1
+                    n_split += 1
                 new_item["message"] = body
                 layout.append({
                     "label": self.multi_join.join(names),
@@ -146,11 +147,18 @@ class file_plugin(GFilePlugin):
             out.append(new_item)
 
         key = os.path.basename(file_path)
-        self._layout[key] = layout
+        with self._stats_lock:
+            if key in self._layout:
+                LOGGER.warning(
+                    f"[{self.pname}] 檔名重複：{key} 的還原資訊被覆蓋"
+                    f"（多個子目錄有同名檔時輸出會錯亂，請改檔名）"
+                )
+            self._layout[key] = layout
+            self._stats["split"] += n_split
+            self._stats["names"] += n_names
+            self._stats["passthrough"] += n_pass
         LOGGER.info(
-            f"[{self.pname}] {os.path.basename(file_path)}: "
-            f"拆分 {self._stats['split'] + self._stats['names']} / "
-            f"保留 {self._stats['passthrough']}"
+            f"[{self.pname}] {key}: 拆分 {n_split + n_names} / 保留 {n_pass}"
         )
         return out
 
