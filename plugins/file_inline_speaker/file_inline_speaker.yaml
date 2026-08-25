@@ -1,0 +1,33 @@
+Core:
+  Name: 行首內嵌說話者JSON
+  Type: file
+  Module: file_inline_speaker
+
+Documentation:
+  Author: Lily (for SuperGa)
+  Version: 1.0
+  Description: >
+    泛用插件：適用「說話者內嵌在 message 行首」的腳本（如 琴音「…」）。
+    load 時可逆拆分為 name/names，讓 GalTransl 的 speaker／稱呼表／視角表流程生效；
+    save 時把標籤接回行首還原原始格式。各遊戲差異全部透過 Settings 微調，
+    於專案 config.yaml 的 plugin 區段覆寫（key 用 Module 名 file_inline_speaker）。
+
+Settings: # 这里存放插件的设置（可在各專案 config.yaml 覆寫）
+  max_label_len: 8 # 說話者標籤最大長度（超過視為旁白不拆）
+  allow_kana_names: [] # 全假名角色名白名單（假名標籤預設不拆，避免誤拆旁白）
+  narrative_prefixes: # 這些前綴開頭的標籤視為旁白不拆
+  - これ
+  - それ
+  - その
+  - この
+  - なお
+  - また
+  - さらに
+  - ただし
+  - ちなみに
+  mixed_quote_labels: [] # 允許混用引號『…」的群組/路人標籤
+  multi_name_seps: "・/／" # 多人說話的分隔符字元集
+  multi_join: "・" # 輸出還原時多人標籤的接合符
+  quote_pairs: # 支援的引號對 [opener, closer]
+  - ["「", "」"]
+  - ["『", "』"]
