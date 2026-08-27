@@ -1,34 +1,136 @@
 
-里面	裡面	
-隻要	只要	
-惡心	噁心	
-衝過澡	沖過澡	
-衝澡	沖澡	
-釐米	公分	
-找茬	找碴	
-粘	黏	
-陰道里	陰道裡	
-心絃	心弦	
-合同	合約	
-犯困	犯睏	
-幹淨	乾淨	
-桑巴舞	森巴舞	
-酸奶	優酪乳	
-嘴巴里	嘴巴裡	s2twp 詞組誤轉；空間內部用「裡」（2026-08-26 biniku 二輪審查）
-眼神里	眼神裡	s2twp 詞組誤轉
-褲子里	褲子裡	s2twp 詞組誤轉
-尿道里	尿道裡	s2twp 詞組誤轉
-管道里	管道裡	s2twp 詞組誤轉
-物件	對象	s2twp Round 10 簡轉繁字典污染；無歧義統一（2026-08-27）
-撥出	呼出	簡轉繁字典污染（語境限制：吐氣/呼吸用呼出，吐出氣味用吐出）
-黑社會	黑道	ヤクザ 在地化；無歧義統一
-日元	日圓	金融正字；無歧義統一
-芝士	起司	乳酪/芝士 在地化用詞；無歧義統一（fork 字典修正 plugin 漏網情境）
-便利店	便利商店	在地化；無歧義統一
-快餐店	速食店	在地化；無歧義統一
-快餐	速食	在地化；無歧義統一
-煤氣灶	瓦斯爐	在地化；無歧義統一
-衛生巾	衛生棉	在地化；無歧義統一
-洗衣液	洗衣精	在地化；無歧義統一
-外賣	外送	在地化；無歧義統一
-攝像頭	攝影機	在地化；無歧義統一
+溢位	溢出	gate-sync
+衝過澡	沖過澡	gate-sync
+衝個澡	沖個澡	gate-sync
+衝了個澡	沖了個澡	gate-sync
+衝澡	沖澡	gate-sync
+衝了澡	沖了澡	gate-sync
+隻要	只要	gate-sync
+隻不過	只不過	gate-sync
+隻屬於	只屬於	gate-sync
+髮現	發現	gate-sync
+髮出	發出	gate-sync
+髮生	發生	gate-sync
+髮火	發火	gate-sync
+髮脾氣	發脾氣	gate-sync
+亂髮脾氣	亂發脾氣	gate-sync
+嘴巴里	嘴巴裡	gate-sync
+眼神里	眼神裡	gate-sync
+褲子里	褲子裡	gate-sync
+陰道里	陰道裡	gate-sync
+尿道里	尿道裡	gate-sync
+管道里	管道裡	gate-sync
+報酬里	報酬裡	gate-sync
+組織里	組織裡	gate-sync
+沙拉里	沙拉裡	gate-sync
+海里	海裡	gate-sync
+里面	裡面	gate-sync
+著床床	著床	gate-sync
+几乎	幾乎	gate-sync
+夸人	誇人	gate-sync
+東西后	東西後	gate-sync
+医者	醫者	gate-sync
+閃光灯	閃光燈	gate-sync
+霓虹灯	霓虹燈	gate-sync
+捕蠅灯	捕蠅燈	gate-sync
+車頭灯	車頭燈	gate-sync
+街灯	街燈	gate-sync
+玄關灯	玄關燈	gate-sync
+噴灯	噴燈	gate-sync
+走馬灯	走馬燈	gate-sync
+灯光	燈光	gate-sync
+灯泡	燈泡	gate-sync
+掉灯	掉燈	gate-sync
+關灯	關燈	gate-sync
+惡心	噁心	gate-sync
+倒霉	倒楣	gate-sync
+幹淨	乾淨	gate-sync
+犯困	犯睏	gate-sync
+找茬	找碴	gate-sync
+心絃	心弦	gate-sync
+白痴	白癡	gate-sync
+痴呆	癡呆	gate-sync
+混賬	混帳	gate-sync
+賬戶	帳戶	gate-sync
+賬單	帳單	gate-sync
+算賬	算帳	gate-sync
+一覽無餘	一覽無遺	gate-sync
+特征	特徵	gate-sync
+象征	象徵	gate-sync
+釐米	公分	gate-sync
+厘米	公分	gate-sync
+酸奶	優酪乳	gate-sync
+桑巴舞	森巴舞	gate-sync
+黑社會	黑道	gate-sync
+日元	日圓	gate-sync
+芝士	起司	gate-sync
+卡曼貝爾	卡門貝爾	gate-sync
+卡芒貝爾	卡門貝爾	gate-sync
+便利店	便利商店	gate-sync
+快餐店	速食店	gate-sync
+快餐	速食	gate-sync
+煤氣灶	瓦斯爐	gate-sync
+衛生巾	衛生棉	gate-sync
+洗衣液	洗衣精	gate-sync
+外賣	外送	gate-sync
+攝像頭	攝影機	gate-sync
+粘	黏	gate-sync
+土豆	馬鈴薯	gate-sync
+西紅柿	番茄	gate-sync
+西红柿	番茄	gate-sync
+冰激凌	冰淇淋	gate-sync
+出租車	計程車	gate-sync
+出租车	計程車	gate-sync
+公交車	公車	gate-sync
+公交车	公車	gate-sync
+網吧	網咖	gate-sync
+网吧	網咖	gate-sync
+方便麵	泡麵	gate-sync
+方便面	泡麵	gate-sync
+視頻	影片	gate-sync
+视频	影片	gate-sync
+軟件	軟體	gate-sync
+软件	軟體	gate-sync
+硬件	硬體	gate-sync
+網絡	網路	gate-sync
+网络	網路	gate-sync
+內存	記憶體	gate-sync
+内存	記憶體	gate-sync
+硬盤	硬碟	gate-sync
+硬盘	硬碟	gate-sync
+鼠標	滑鼠	gate-sync
+鼠标	滑鼠	gate-sync
+屏幕	螢幕	gate-sync
+打印機	印表機	gate-sync
+打印	列印	gate-sync
+默認	預設	gate-sync
+默认	預設	gate-sync
+登錄	登入	gate-sync
+登录	登入	gate-sync
+激活	啟用	gate-sync
+初中	國中	gate-sync
+班主任	班導	gate-sync
+重症監護室	加護病房	gate-sync
+過家家	扮家家酒	gate-sync
+菠蘿包	菠蘿麵包	gate-sync
+咽口水	吞口水	gate-sync
+立馬	馬上	gate-sync
+立马	馬上	gate-sync
+靠譜	可靠	gate-sync
+靠谱	可靠	gate-sync
+質量	品質	gate-sync
+质量	品質	gate-sync
+無語	無言	gate-sync
+胳膊	手臂	gate-sync
+烏冬麵	烏龍麵	gate-sync
+振動棒	震動棒	gate-sync
+一會兒	一會	gate-sync
+等會兒	等會	gate-sync
+待會兒	待會	gate-sync
+玩意兒	玩意	gate-sync
+哪兒	哪裡	gate-sync
+這兒	這裡	gate-sync
+那兒	那裡	gate-sync
+一塊兒	一塊	gate-sync
+一點兒	一點	gate-sync
+有點兒	有點	gate-sync
