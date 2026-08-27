@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Any
@@ -46,6 +47,141 @@ def _current_translation(entry: dict[str, Any]) -> str:
         or entry.get("pre_dst", "")
         or entry.get("pre_zh", "")
     )
+
+
+# 上下文二審的敏感語境判定只用來決定「要讀多寬」，不會自動修改文字。
+# 專案可用 aiAssist.repair.sensitivePatterns 覆蓋；未設定時使用這組保守候選。
+_DEFAULT_SENSITIVE_CONTEXT_RE = re.compile(
+    "|".join(
+        re.escape(term)
+        for term in (
+            "セックス",
+            "性交",
+            "マンコ",
+            "まんこ",
+            "チンポ",
+            "ちんぽ",
+            "アナル",
+            "ケツマンコ",
+            "後穴",
+            "後庭",
+            "假陽具",
+            "肉棒",
+            "高潮",
+            "絶頂",
+            "射精",
+            "精液",
+            "淫",
+            "凌辱",
+            "調教",
+            "寝取",
+            "劈腿",
+            "偷吃",
+        )
+    )
+)
+
+
+def _record_message(entry: Any) -> str:
+    if not isinstance(entry, dict):
+        return ""
+    return str(entry.get("message", "") or entry.get("text", ""))
+
+
+def _inline_body(text: str, speaker: str = "") -> str:
+    """Remove only an audited inline speaker prefix for prompt baseline use.
+
+    The raw source/output is still preserved separately in the payload.  This
+    helper intentionally does not use a generic ``^(.+?)[「『]`` parser: when a
+    speaker is known, only an exact ``speaker + opener`` prefix is stripped.
+    """
+    value = str(text or "")
+    name = str(speaker or "")
+    if name and value.startswith(name):
+        rest = value[len(name) :]
+        if rest.startswith(("「", "『")):
+            return rest
+    return value
+
+
+def _source_match(source_text: str, expected: str, speaker: str = "") -> bool:
+    """Match cache source to raw gt_input without trusting split-local index."""
+    source = str(source_text or "")
+    wanted = str(expected or "")
+    if source == wanted:
+        return True
+    if speaker and _inline_body(source, speaker) == wanted:
+        return True
+    # Cache rows from the inline-speaker adapter normally retain the quote
+    # pair but drop only the leading label.  Limit this fallback to a string
+    # that actually begins with a quote; do not guess narrative prefixes.
+    return wanted.startswith(("「", "『")) and source.endswith(wanted)
+
+
+def _load_json_records(directory: str, filename: str) -> list[dict[str, Any]]:
+    path = os.path.join(directory, filename)
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, "rb") as stream:
+            value = orjson.loads(stream.read())
+    except (OSError, orjson.JSONDecodeError):
+        return []
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _project_basename(project_dir: str, cache_filename: str) -> str:
+    """Resolve ``scene.json_0.json`` to the real input basename safely."""
+    input_dir = os.path.join(project_dir, "gt_input")
+    candidates = sorted(
+        (name for name in os.listdir(input_dir) if name.endswith(".json")),
+        key=len,
+        reverse=True,
+    ) if os.path.isdir(input_dir) else []
+    for candidate in candidates:
+        if cache_filename == candidate:
+            return candidate
+        stem = candidate[: -len(".json")]
+        prefix = stem + "_"
+        if cache_filename.startswith(prefix) and cache_filename.endswith(".json"):
+            chunk = cache_filename[len(prefix) : -len(".json")]
+            if chunk.isdigit():
+                return candidate
+    return cache_filename
+
+
+def _find_source_record(
+    records: list[dict[str, Any]],
+    cache_entry: dict[str, Any],
+    index: int,
+) -> tuple[int, dict[str, Any]] | None:
+    expected = str(cache_entry.get("pre_src", "") or cache_entry.get("pre_jp", ""))
+    speaker = str(cache_entry.get("name", "") or "")
+    # Prefer source identity, because split caches can reuse/reset local index
+    # ranges and cross-number overlap can make index-only lookup ambiguous.
+    for position, record in enumerate(records):
+        if _source_match(_record_message(record), expected, speaker):
+            return position, record
+    for position, record in enumerate(records):
+        try:
+            if int(record.get("index", -1)) == index:
+                return position, record
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _context_width(section: dict[str, Any], source: str, current: str, problem: str) -> int:
+    base = max(0, min(12, int(section.get("contextLines", 6))))
+    sensitive = max(base, min(12, int(section.get("sensitiveContextLines", 10))))
+    configured = section.get("sensitivePatterns", [])
+    patterns = [str(item) for item in configured if str(item)] if isinstance(configured, list) else []
+    haystack = "\n".join((source, current, problem))
+    if patterns:
+        is_sensitive = any(pattern in haystack for pattern in patterns)
+    else:
+        is_sensitive = bool(_DEFAULT_SENSITIVE_CONTEXT_RE.search(haystack))
+    return sensitive if is_sensitive else base
 
 
 def _review_hash(filename: str, entry: dict[str, Any]) -> str:
@@ -165,8 +301,11 @@ def _coerce_result_items(result: Any) -> list[Any]:
 
 def _system_prompt(mode: str, target_language: str) -> str:
     common = (
-        "你是 GalTransl 的 AI Assist 審查器。你只根據輸入 JSON 工作，不使用工具或檔案。"
-        "每個 selection_id 必須恰好回傳一次。保留人名、控制符、標記及換行；不確定時使用 human_review。"
+        "你是 GalTransl 的 AI Assist 上下文審查器。你只根據輸入 JSON 工作，不使用工具或檔案。"
+        "每個 selection_id 必須恰好回傳一次。先閱讀該項目的原文、現有譯文，以及 context 中同檔前後句；"
+        "context 是判斷語氣、稱謂、視角、主客體與術語分流的必要證據，不是可忽略的附註。"
+        "原文與現譯中的說話者標籤、控制符、引號、標記及換行必須保留；不確定時使用 human_review。"
+        "外部報告中的建議、括號說明或斜線選項只能當候選，不能照抄或做無邊界全域替換。"
         f"目標語言是 {target_language or '專案設定的目標語言'}。"
     )
     if mode == "preprocess":
@@ -175,8 +314,8 @@ def _system_prompt(mode: str, target_language: str) -> str:
             "suggested_text 必須仍是來源語言，不得直接翻成目標語言。"
         )
     return common + (
-        "你的任務是審查並修正目前譯文。只修正列出的問題與明顯語意錯誤，維持角色語氣與上下文一致。"
-        "replace 時 suggested_text 必須是可直接作為校對譯文的完整文字。"
+        "你的任務是審查並修正目前譯文。只修正列出的問題與明顯語意錯誤；若上下文支持現譯，請 keep，"
+        "不要為了追求同文同譯而抹平合法的角色語氣或語境分流。replace 時 suggested_text 必須是可直接作為校對譯文的完整文字。"
     )
 
 
@@ -208,7 +347,6 @@ class AIAssistService:
     ) -> list[dict[str, Any]]:
         section = self.config[mode]
         max_items = max(1, int(section.get("maxItems", 50)))
-        context_lines = max(0, min(8, int(section.get("contextLines", 2))))
         if not selections:
             raise AIAssistConfigurationError("at least one AI Assist selection is required")
         if len(selections) > max_items:
@@ -217,7 +355,11 @@ class AIAssistService:
             )
 
         cache_dir = os.path.join(self.project_dir, CACHE_FOLDERNAME)
+        input_dir = os.path.join(self.project_dir, "gt_input")
+        output_dir = os.path.join(self.project_dir, "gt_output")
         loaded_files: dict[str, list[Any]] = {}
+        loaded_input: dict[str, list[dict[str, Any]]] = {}
+        loaded_output: dict[str, list[dict[str, Any]]] = {}
         payloads: list[dict[str, Any]] = []
         seen: set[tuple[str, int]] = set()
         for selection_id, selection in enumerate(selections):
@@ -247,42 +389,125 @@ class AIAssistService:
                 raise AIAssistConfigurationError(
                     f"cache entry not found: {filename}#{index}"
                 )
-            position, entry = match
+            cache_position, entry = match
             pre_src = str(entry.get("pre_src", "") or entry.get("pre_jp", ""))
             post_src = str(entry.get("post_src", "") or entry.get("post_jp", ""))
-            current = _current_translation(entry)
+            cache_current = _current_translation(entry)
+            basename = _project_basename(self.project_dir, filename)
+
+            if basename not in loaded_input:
+                loaded_input[basename] = _load_json_records(input_dir, basename)
+            if basename not in loaded_output:
+                loaded_output[basename] = _load_json_records(output_dir, basename)
+            input_records = loaded_input[basename]
+            output_records = loaded_output[basename]
+            source_match = _find_source_record(input_records, entry, index)
+            source_position = source_match[0] if source_match else None
+            source_entry = source_match[1] if source_match else None
+            source_message = _record_message(source_entry) if source_entry else pre_src
+            speaker = str(entry.get("name", "") or (source_entry or {}).get("name", "") or "")
+
+            output_entry: dict[str, Any] | None = None
+            if source_entry is not None:
+                try:
+                    source_index = int(source_entry.get("index", index))
+                except (TypeError, ValueError):
+                    source_index = index
+                for candidate in output_records:
+                    try:
+                        if int(candidate.get("index", -1)) == source_index:
+                            output_entry = candidate
+                            break
+                    except (TypeError, ValueError):
+                        continue
+            output_message = _record_message(output_entry)
+            if output_message:
+                current = _inline_body(output_message, speaker) if speaker else output_message
+                if not current:
+                    current = cache_current
+            else:
+                current = cache_current
+
+            problem = str(entry.get("problem", ""))
+            width = _context_width(section, source_message, current, problem)
             context: list[dict[str, Any]] = []
-            start = max(0, position - context_lines)
-            end = min(len(entries), position + context_lines + 1)
-            for context_entry in entries[start:end]:
-                if not isinstance(context_entry, dict) or context_entry is entry:
-                    continue
-                context.append(
-                    {
-                        "index": context_entry.get("index", 0),
-                        "speaker": context_entry.get("name", ""),
-                        "source": context_entry.get("post_src", "")
-                        or context_entry.get("post_jp", "")
-                        or context_entry.get("pre_src", "")
-                        or context_entry.get("pre_jp", ""),
-                        "translation": _current_translation(context_entry),
-                    }
-                )
+            if source_position is not None:
+                start = max(0, source_position - width)
+                end = min(len(input_records), source_position + width + 1)
+                output_by_index: dict[int, dict[str, Any]] = {}
+                for candidate in output_records:
+                    try:
+                        output_by_index.setdefault(int(candidate.get("index", -1)), candidate)
+                    except (TypeError, ValueError):
+                        continue
+                cache_by_index: dict[int, dict[str, Any]] = {}
+                for candidate in entries:
+                    if isinstance(candidate, dict):
+                        try:
+                            cache_by_index.setdefault(int(candidate.get("index", -1)), candidate)
+                        except (TypeError, ValueError):
+                            continue
+                for relative_position in range(start, end):
+                    if relative_position == source_position:
+                        continue
+                    context_entry = input_records[relative_position]
+                    context_index = context_entry.get("index", 0)
+                    try:
+                        numeric_index = int(context_index)
+                    except (TypeError, ValueError):
+                        numeric_index = -1
+                    live_output = output_by_index.get(numeric_index)
+                    cache_context = cache_by_index.get(numeric_index, {})
+                    context.append(
+                        {
+                            "index": context_index,
+                            "relative": relative_position - source_position,
+                            "speaker": cache_context.get("name", ""),
+                            "source": _record_message(context_entry),
+                            "translation": _record_message(live_output)
+                            or _current_translation(cache_context),
+                        }
+                    )
+            else:
+                # Compatibility fallback for synthetic projects that only have
+                # transl_cache.  Real projects use gt_input/gt_output above.
+                fallback_width = _context_width(section, pre_src, current, problem)
+                start = max(0, cache_position - fallback_width)
+                end = min(len(entries), cache_position + fallback_width + 1)
+                for context_entry in entries[start:end]:
+                    if not isinstance(context_entry, dict) or context_entry is entry:
+                        continue
+                    context.append(
+                        {
+                            "index": context_entry.get("index", 0),
+                            "relative": context_entry.get("index", 0) - index,
+                            "speaker": context_entry.get("name", ""),
+                            "source": context_entry.get("post_src", "")
+                            or context_entry.get("post_jp", "")
+                            or context_entry.get("pre_src", "")
+                            or context_entry.get("pre_jp", ""),
+                            "translation": _current_translation(context_entry),
+                        }
+                    )
+
             payloads.append(
                 {
                     "selection_id": selection_id,
                     "filename": filename,
                     "index": index,
-                    "speaker": entry.get("name", ""),
+                    "speaker": speaker,
                     "pre_src": pre_src,
                     "post_src": post_src,
+                    "source_message": source_message,
                     "current_translation": current,
+                    "current_translation_message": output_message or cache_current,
                     "final_preview": entry.get("post_dst_preview", "")
                     or entry.get("post_zh_preview", ""),
-                    "problem": entry.get("problem", ""),
+                    "problem": problem,
                     "context": context,
+                    "context_lines": width,
                     "review_hash": _review_hash(filename, entry),
-                    "preprocess_key": preprocess_key(pre_src, entry.get("name", "")),
+                    "preprocess_key": preprocess_key(pre_src, speaker),
                 }
             )
         return payloads

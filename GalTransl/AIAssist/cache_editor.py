@@ -1,17 +1,65 @@
 from __future__ import annotations
 
 import os
+import tempfile
+from pathlib import Path
 from typing import Any
 
 import orjson
 
 
+def _existing_json_style(path: str) -> tuple[bool, int, str, bool]:
+    """Return compact, indent, newline, final-newline for an existing JSON file."""
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return False, 2, "\n", True
+    newline = "\r\n" if b"\r\n" in raw else "\n"
+    final_newline = raw.endswith((b"\n", b"\r"))
+    lines = raw.splitlines()
+    compact = len(lines) <= 1
+    indent = 2
+    if not compact:
+        for line in lines[1:]:
+            if line.strip():
+                indent = len(line) - len(line.lstrip(b" "))
+                if indent <= 0:
+                    indent = 2
+                break
+    return compact, indent, newline, final_newline
+
+
 def write_json_atomic(path: str, value: Any) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp_path = path + ".tmp"
-    with open(tmp_path, "wb") as stream:
-        stream.write(orjson.dumps(value, option=orjson.OPT_INDENT_2))
-    os.replace(tmp_path, path)
+    """Write JSON atomically without reformatting an existing project cache."""
+    import json
+
+    compact, indent, newline, final_newline = _existing_json_style(path)
+    if compact:
+        if os.path.isfile(path) and b": " in Path(path).read_bytes():
+            text = json.dumps(value, ensure_ascii=False, separators=(", ", ": "))
+        else:
+            text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    else:
+        text = json.dumps(value, ensure_ascii=False, indent=indent)
+    if newline != "\n":
+        text = text.replace("\n", newline)
+    if final_newline and not text.endswith(newline):
+        text += newline
+    elif not final_newline:
+        text = text.rstrip("\r\n")
+
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".ai-assist-", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp_path, path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
 
 
 def refresh_cache_entries(

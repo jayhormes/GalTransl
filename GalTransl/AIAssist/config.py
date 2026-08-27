@@ -28,12 +28,14 @@ DEFAULT_AI_ASSIST_CONFIG: dict[str, Any] = {
     },
     "repair": {
         "batchSize": 12,
-        "contextLines": 2,
+        "contextLines": 6,
+        "sensitiveContextLines": 10,
         "maxItems": 50,
     },
     "preprocess": {
         "batchSize": 12,
-        "contextLines": 2,
+        "contextLines": 6,
+        "sensitiveContextLines": 10,
         "maxItems": 50,
         "autoEnablePlugin": True,
     },
