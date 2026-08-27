@@ -11,6 +11,26 @@ PROBLEM_TAG = "台灣用語"
 # 同時收錄簡/繁兩種寫法（非 sakura 引擎的輸出可能混雜簡體字形）
 # 只收誤報率低的詞；「程序」「水平」「設置」等在台灣有其他常用義的詞
 # 請視專案情況自行加進 yaml 的 extra_words
+# OpenCC 假警報字（s2twp 鬆綁異體字可能誤報，但 plugin 機制無法處理 — 說明見下）
+#
+# 主人 2026-08-27 C 子方案確認：以下這些字在台灣繁體本來就是標準用法，
+# plugin **不會主動報警**（因為它們不在 DEFAULT_WORDS 也不在 extra_words），
+# 但人工審閱時若看到 OpenCC 把「群」轉成「羣」、把「吃」轉成「喫」這類異體字，
+# 會誤以為是 plugin 漏抓。實際上這是 OpenCC STCharacters/TWVariants 異體字鬆綁
+# 的副作用，**只在 Stage 1 之前的 OpenCC 階段發生**，到 plugin 時譯文已是「群/吃/唇/床」。
+#
+# 解法：人類讀 shared file / SOP 知道這是 OpenCC 的「正確處理結果」，不是錯誤。
+# plugin **不需要**處理這些字（加進 DEFAULT_WORDS 反而會誤報）。
+#
+# 受保護字清單（人類記憶）：
+#   - STCharacters 異體字鬆綁：群/吃/唇/床/游（OpenCC s2tw/s2twp 保留為標準繁體）
+#   - TWVariants 罕用字鬆綁：痴女/痴漢（AV 業界通用詞，保留『痴』）
+#   - 時間用語：高峰期/上班高峰期（保留『峰』不改成『巔』）
+#   - 本作 AV 譯法定案：秘裂/秘壺/秘部（保留『秘』不改成『祕』）
+#
+# 若日後 plugin 機制升級支援「已審核明示」功能，可把 OPENCC_FALSE_POSITIVES
+# 從註解改為 dict 結構供 plugin 載入。
+
 DEFAULT_WORDS = {
     # 問候語
     "早上好": "早安",
